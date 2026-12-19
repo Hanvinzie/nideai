@@ -109,10 +109,10 @@ export function ChatComposer({
   const canSend = draft.trim().length > 0 && !disabled;
 
   return (
-    <div className="shrink-0 border-t border-zinc-200 bg-white/95 px-2.5 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-md sm:px-3 dark:border-zinc-800 dark:bg-zinc-950/95">
+    <div className="w-full min-w-0 shrink-0 overflow-hidden border-t border-zinc-200 bg-white/95 px-2.5 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-md sm:px-3 lg:px-6 xl:px-10 dark:border-zinc-800 dark:bg-zinc-950/95">
       {/* Slide-up quote reply preview */}
       {replyTarget && (
-        <div className="animate-quote-bar-in mb-2 flex items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-900">
+        <div className="animate-quote-bar-in mb-2 flex w-full min-w-0 items-center justify-between gap-2 overflow-hidden rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-900">
           <div
             className="min-w-0 flex-1 pl-2.5"
             style={{
@@ -122,7 +122,7 @@ export function ChatComposer({
             }}
           >
             <p
-              className="text-[11px] font-semibold leading-tight"
+              className="truncate text-[11px] font-semibold leading-tight"
               style={{ color: replyAccentColor }}
             >
               Membalas {replySenderName}
@@ -142,7 +142,7 @@ export function ChatComposer({
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="flex items-end gap-2">
+      <form onSubmit={handleSubmit} className="flex w-full min-w-0 items-end gap-2">
         {/* Passive location toggle */}
         <button
           type="button"
@@ -159,7 +159,7 @@ export function ChatComposer({
               ? "Lokasi aktif — ketuk untuk mematikan"
               : "Aktifkan lokasi untuk rekomendasi makan sekitar"
           }
-          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full border transition-colors disabled:opacity-60 ${
+          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition-colors disabled:opacity-60 sm:h-10 sm:w-10 ${
             locationEnabled
               ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-400"
               : "border-zinc-200 bg-zinc-100 text-zinc-600 hover:bg-zinc-200 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
@@ -185,7 +185,7 @@ export function ChatComposer({
             placeholder="Ketik pesan..."
             disabled={disabled}
             enterKeyHint="enter"
-            className="max-h-[120px] w-full resize-none bg-transparent text-[14.5px] leading-5 text-zinc-900 placeholder:text-zinc-500 focus:outline-none disabled:opacity-50 dark:text-zinc-100 dark:placeholder:text-zinc-500"
+            className="max-h-[120px] w-full min-w-0 resize-none bg-transparent text-[14.5px] leading-5 text-zinc-900 placeholder:text-zinc-500 focus:outline-none disabled:opacity-50 dark:text-zinc-100 dark:placeholder:text-zinc-500"
           />
         </div>
 
@@ -194,7 +194,7 @@ export function ChatComposer({
           type="submit"
           disabled={!canSend}
           aria-label="Kirim pesan"
-          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white shadow-sm transition-transform hover:bg-emerald-500 active:scale-95 disabled:opacity-40 disabled:hover:bg-emerald-600"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white shadow-sm transition-transform hover:bg-emerald-500 active:scale-95 disabled:opacity-40 disabled:hover:bg-emerald-600 sm:h-10 sm:w-10"
         >
           <Send className="h-4 w-4" aria-hidden="true" />
         </button>

@@ -271,11 +271,11 @@ export function MessageList({
   }, []);
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div className="relative flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden">
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className="chat-scroll flex-1 overflow-y-auto overscroll-contain px-3 py-3 sm:px-4"
+        className="chat-scroll w-full min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-3 py-3 sm:px-4 lg:px-6 xl:px-10"
       >
         {/* Top pagination loader */}
         {hasMore && (
@@ -427,7 +427,7 @@ export function MessageList({
           type="button"
           onClick={() => scrollToBottom("smooth")}
           aria-label="Gulir ke pesan terbaru"
-          className="animate-bubble-in absolute right-4 bottom-3 z-20 inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3 py-2 text-xs font-semibold text-zinc-800 shadow-lg transition-transform hover:scale-[1.03] active:scale-[0.98] dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
+          className="animate-bubble-in absolute right-4 bottom-3 z-20 inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3 py-2 text-xs font-semibold text-zinc-800 shadow-lg transition-transform hover:scale-[1.03] active:scale-[0.98] lg:right-6 xl:right-10 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
         >
           {unreadCount > 0 ? (
             <>

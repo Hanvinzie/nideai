@@ -111,7 +111,7 @@ export function MessageBubble({
   return (
     <div
       id={anchorId}
-      className={`group flex w-full ${spacingClass} ${
+      className={`group flex w-full min-w-0 ${spacingClass} ${
         isUser ? "justify-end" : "justify-start"
       } animate-bubble-in ${isHighlighted ? "animate-target-flash" : ""}`}
     >
@@ -134,12 +134,12 @@ export function MessageBubble({
       )}
 
       <div
-        className={`relative flex max-w-[82%] flex-col sm:max-w-[75%] ${
+        className={`relative flex min-w-0 max-w-[82%] flex-col lg:max-w-[min(65%,680px)] ${
           isUser ? "items-end" : "items-start"
         }`}
       >
         <div
-          className={`flex items-end gap-1.5 ${
+          className={`flex min-w-0 max-w-full items-end gap-1.5 ${
             isUser ? "flex-row" : "flex-row-reverse"
           }`}
         >
@@ -158,7 +158,7 @@ export function MessageBubble({
 
           {/* Bubble body */}
           <div
-            className={`relative min-w-[68px] px-3 py-2 text-[14.5px] leading-[1.38] break-words ${bubbleRadius} ${bubbleColor} ${
+            className={`relative min-w-0 max-w-full overflow-hidden px-3 py-2 text-[14.5px] leading-[1.38] break-words [overflow-wrap:anywhere] ${bubbleRadius} ${bubbleColor} ${
               isHighlighted
                 ? "ring-2 ring-emerald-400/90 ring-offset-1 ring-offset-zinc-50 dark:ring-offset-zinc-950"
                 : ""
@@ -168,7 +168,7 @@ export function MessageBubble({
             {/* AI sender name on first bubble of group */}
             {!isUser && isFirstInGroup && senderVisual && (
               <div
-                className="mb-0.5 text-[12px] font-semibold leading-tight"
+                className="mb-0.5 truncate text-[12px] font-semibold leading-tight"
                 style={{ color: senderVisual.accentColor }}
               >
                 {senderVisual.displayName}
@@ -180,7 +180,7 @@ export function MessageBubble({
               <button
                 type="button"
                 onClick={() => onJumpToMessage(quotedMessage.id)}
-                className={`mb-1.5 flex w-full flex-col rounded-lg px-2 py-1 text-left transition-colors ${
+                className={`mb-1.5 flex w-full min-w-0 max-w-full flex-col overflow-hidden rounded-lg px-2 py-1 text-left transition-colors ${
                   isUser
                     ? "bg-emerald-700/65 hover:bg-emerald-700/85"
                     : "bg-zinc-100 hover:bg-zinc-200/80 dark:bg-zinc-800/80 dark:hover:bg-zinc-800"
@@ -192,7 +192,7 @@ export function MessageBubble({
                 }}
               >
                 <span
-                  className="text-[11px] font-semibold leading-tight"
+                  className="truncate text-[11px] font-semibold leading-tight"
                   style={{
                     color: isUser
                       ? "#D1FAE5"
@@ -214,7 +214,9 @@ export function MessageBubble({
             )}
 
             {/* Message text */}
-            <p className="whitespace-pre-wrap">{text}</p>
+            <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+              {text}
+            </p>
 
             {/* Google Maps PlaceCard */}
             {isLastBubbleOfMessage && placeCard && (
@@ -253,7 +255,7 @@ export function MessageBubble({
         {/* Reaction pills */}
         {groupedReactions.length > 0 && (
           <div
-            className={`relative z-10 -mt-1.5 flex flex-wrap gap-1 px-1.5 ${
+            className={`relative z-10 -mt-1.5 flex max-w-full flex-wrap gap-1 px-1.5 ${
               isUser ? "justify-end" : "justify-start"
             }`}
           >

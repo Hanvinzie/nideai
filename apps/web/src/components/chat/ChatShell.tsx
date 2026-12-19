@@ -6,7 +6,7 @@ import { useAuthStore } from "@/stores/auth.store";
 import { useChatStore } from "@/stores/chat.store";
 import { ChatComposer } from "./ChatComposer";
 import { ChatHeader } from "./ChatHeader";
-import { GroupInfoDrawer } from "./GroupInfoDrawer";
+import { GroupInfoDrawer, GroupInfoPanelContent } from "./GroupInfoDrawer";
 import { MessageList } from "./MessageList";
 import { getPersonaVisualMap, resolvePersonaVisuals } from "./persona-meta";
 
@@ -127,6 +127,20 @@ export function ChatShell() {
     setDrawerOpen(true);
   }, [clearAuthError]);
 
+  const handleOpenClaimAccount = useCallback(() => {
+    clearAuthError();
+    if (
+      typeof window !== "undefined" &&
+      window.matchMedia("(min-width: 1024px)").matches
+    ) {
+      document
+        .getElementById("sidebar-claim-guest-section")
+        ?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    setDrawerOpen(true);
+  }, [clearAuthError]);
+
   const showConnectionBanner =
     connectionStatus === "reconnecting" ||
     connectionStatus === "connecting" ||
@@ -144,8 +158,53 @@ export function ChatShell() {
   const currentUserName = user?.display_name ?? "Kamu";
 
   return (
-    <div className="min-h-[100dvh] w-full bg-zinc-200/70 dark:bg-black">
-      <main className="mx-auto flex h-[100dvh] w-full max-w-2xl flex-col overflow-hidden overscroll-none border-x border-zinc-200 bg-zinc-50 text-zinc-900 shadow-sm dark:border-zinc-800/80 dark:bg-zinc-950 dark:text-zinc-100">
+    <div className="flex h-[100dvh] w-full max-w-[100vw] overflow-hidden overflow-x-hidden overscroll-none bg-zinc-50 text-zinc-900 lg:h-screen dark:bg-zinc-950 dark:text-zinc-100">
+      {/* Desktop (>= lg): permanent left sidebar ala WhatsApp Web / Telegram Desktop */}
+      <aside
+        aria-label="Panel Info Grup"
+        className="hidden h-full shrink-0 flex-col overflow-hidden border-r border-zinc-200 bg-white lg:flex lg:w-[310px] xl:w-[320px] dark:border-zinc-800 dark:bg-zinc-950"
+      >
+        <div className="flex h-16 shrink-0 items-center gap-3 border-b border-zinc-200 px-4 dark:border-zinc-800">
+          <div className="flex shrink-0 -space-x-2" aria-hidden="true">
+            {personas.slice(0, 5).map((persona) => (
+              <div
+                key={persona.id}
+                className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-white text-[10px] font-bold text-zinc-950 shadow-xs dark:border-zinc-950"
+                style={{ backgroundColor: persona.accentColor }}
+              >
+                {persona.initial}
+              </div>
+            ))}
+          </div>
+          <div className="min-w-0 flex-1">
+            <h2 className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+              Grup Tongkrongan
+            </h2>
+            <p className="truncate text-[11.5px] text-zinc-500 dark:text-zinc-400">
+              {personas.length} teman AI aktif
+            </p>
+          </div>
+        </div>
+
+        <GroupInfoPanelContent
+          personas={personas}
+          typingSpeakers={typingSpeakers}
+          user={user}
+          authMode={authMode}
+          locationEnabled={locationEnabled}
+          isSyncingLocation={isSyncingLocation}
+          lastLocationGeohash={lastLocationGeohash}
+          onToggleLocation={handleToggleLocation}
+          isAuthenticating={isAuthenticating}
+          authError={authError}
+          onClaimGuest={claimGuest}
+          onLogout={logout}
+          idPrefix="sidebar"
+        />
+      </aside>
+
+      {/* Main chat pane: bounded full width on mobile, fills remaining right width on desktop */}
+      <main className="flex h-full min-w-0 flex-1 flex-col overflow-hidden overflow-x-hidden overscroll-none bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
         <ChatHeader
           personas={personas}
           personaMap={personaMap}
@@ -159,25 +218,25 @@ export function ChatShell() {
           <div
             role="status"
             aria-live="polite"
-            className="flex shrink-0 items-center justify-center gap-1.5 border-b border-amber-500/25 bg-amber-500/15 px-3 py-1 text-[11.5px] font-medium text-amber-800 dark:text-amber-300"
+            className="flex min-w-0 shrink-0 items-center justify-center gap-1.5 border-b border-amber-500/25 bg-amber-500/15 px-3 py-1 text-[11.5px] font-medium text-amber-800 lg:px-6 xl:px-10 dark:text-amber-300"
           >
             <WifiOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>{bannerText}</span>
+            <span className="truncate">{bannerText}</span>
           </div>
         )}
 
         {/* Subtle optional guest account upgrade badge */}
         {isGuest && (
-          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-zinc-200 bg-white px-3 py-1.5 text-[11.5px] dark:border-zinc-800 dark:bg-zinc-900/70">
-            <span className="truncate text-zinc-600 dark:text-zinc-300">
+          <div className="flex min-w-0 shrink-0 items-center justify-between gap-2 border-b border-zinc-200 bg-white px-3 py-1.5 text-[11.5px] lg:px-6 xl:px-10 dark:border-zinc-800 dark:bg-zinc-900/70">
+            <span className="min-w-0 truncate text-zinc-600 dark:text-zinc-300">
               Mode tamu aktif — riwayat chat belum tersimpan permanen.
             </span>
             <button
               type="button"
-              onClick={handleOpenDrawer}
+              onClick={handleOpenClaimAccount}
               className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-600/12 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 transition-colors hover:bg-emerald-600/20 dark:bg-emerald-500/15 dark:text-emerald-300 dark:hover:bg-emerald-500/25"
             >
-              <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+              <ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
               <span>Simpan Akun</span>
             </button>
           </div>
@@ -187,7 +246,7 @@ export function ChatShell() {
         {(geoNotice || chatError) && (
           <div
             role="alert"
-            className="shrink-0 border-b border-red-500/20 bg-red-500/10 px-3 py-1.5 text-center text-[11.5px] font-medium text-red-700 dark:text-red-300"
+            className="min-w-0 shrink-0 break-words border-b border-red-500/20 bg-red-500/10 px-3 py-1.5 text-center text-[11.5px] font-medium text-red-700 lg:px-6 xl:px-10 dark:text-red-300"
           >
             {geoNotice ?? chatError}
           </div>
@@ -217,23 +276,25 @@ export function ChatShell() {
           onCancelReply={() => setReplyTarget(null)}
           onToggleLocation={handleToggleLocation}
         />
-
-        <GroupInfoDrawer
-          open={drawerOpen}
-          onClose={() => setDrawerOpen(false)}
-          personas={personas}
-          user={user}
-          authMode={authMode}
-          locationEnabled={locationEnabled}
-          isSyncingLocation={isSyncingLocation}
-          lastLocationGeohash={lastLocationGeohash}
-          onToggleLocation={handleToggleLocation}
-          isAuthenticating={isAuthenticating}
-          authError={authError}
-          onClaimGuest={claimGuest}
-          onLogout={logout}
-        />
       </main>
+
+      {/* Mobile (< lg): overlay drawer/sheet */}
+      <GroupInfoDrawer
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        personas={personas}
+        typingSpeakers={typingSpeakers}
+        user={user}
+        authMode={authMode}
+        locationEnabled={locationEnabled}
+        isSyncingLocation={isSyncingLocation}
+        lastLocationGeohash={lastLocationGeohash}
+        onToggleLocation={handleToggleLocation}
+        isAuthenticating={isAuthenticating}
+        authError={authError}
+        onClaimGuest={claimGuest}
+        onLogout={logout}
+      />
     </div>
   );
 }
