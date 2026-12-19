@@ -55,6 +55,7 @@ export type GetMessagesResponse = z.infer<typeof GetMessagesResponseSchema>;
 export const LocationSyncRequestSchema = z.object({
   lat: z.number().min(-90).max(90),
   lng: z.number().min(-180).max(180),
+  timezone: z.string().trim().min(1).max(64).optional(),
 });
 export type LocationSyncRequest = z.infer<typeof LocationSyncRequestSchema>;
 

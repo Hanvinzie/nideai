@@ -20,6 +20,14 @@ import {
   resolveNearbyPlacesForRoom,
   type PlaceItem,
 } from "../places/places.service.js";
+import {
+  formatWeatherContext,
+  getWeatherForUserLocation,
+} from "../weather/bmkg.service.js";
+import {
+  formatUserTimeContext,
+  resolveValidTimezone,
+} from "../weather/time-context.js";
 import { triggerMemoryCompaction } from "./memory-compactor.js";
 import {
   buildScenePrompt,
@@ -416,6 +424,7 @@ export type ProcessUserTurnInput = {
   userMessageId: string;
   userText: string;
   replyToMessageId: string | null;
+  timezone?: string;
   emit: (event: WsServerEvent) => void;
 };
 
@@ -509,6 +518,14 @@ export async function processUserChatTurn(
     let placesAvailable = false;
     let places: PlaceItem[] = [];
 
+    const resolvedTimezone = resolveValidTimezone(
+      input.timezone ?? userLocation?.timezone,
+    );
+    const timeContext = formatUserTimeContext(resolvedTimezone);
+    const weatherPromise = userLocation
+      ? getWeatherForUserLocation(userLocation.lat, userLocation.lng)
+      : Promise.resolve(null);
+
     if (isLocationTopic) {
       const resolved = await resolveNearbyPlacesForRoom(
         input.userId,
@@ -524,6 +541,9 @@ export async function processUserChatTurn(
         places = existingPlaces;
       }
     }
+
+    const weatherSummary = await weatherPromise;
+    const weatherContext = formatWeatherContext(weatherSummary);
 
     if (!(await isWaveActive(input.roomId, input.waveId))) {
       return;
@@ -557,6 +577,8 @@ export async function processUserChatTurn(
         places_available: placesAvailable,
         places,
       },
+      timeContext,
+      weatherContext,
     });
 
     const scene = await sceneGenerator.generateScene(prompt, {

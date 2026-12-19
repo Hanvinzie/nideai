@@ -53,6 +53,14 @@ export type ChatState = {
 
 let wsClientInstance: ChatWsClient | null = null;
 
+function getClientTimezone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Jakarta";
+  } catch {
+    return "Asia/Jakarta";
+  }
+}
+
 function ensureWsClient(): ChatWsClient {
   if (!wsClientInstance) {
     wsClientInstance = new ChatWsClient({
@@ -215,6 +223,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       client_msg_id: clientMsgId,
       text,
       reply_to_message_id: replyToId,
+      timezone: getClientTimezone(),
     });
 
     set((state) => ({
@@ -246,7 +255,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
     try {
       const data = await apiPost<LocationSyncApiResponse>(
         "/v1/location/sync",
-        coords,
+        {
+          ...coords,
+          timezone: coords.timezone ?? getClientTimezone(),
+        },
       );
       set({
         locationEnabled: true,

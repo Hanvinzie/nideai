@@ -18,6 +18,7 @@ export const WsMessageSendPayloadSchema = z.object({
   client_msg_id: z.string().min(1).max(128),
   text: z.string().trim().min(1).max(2000),
   reply_to_message_id: z.string().uuid().nullable(),
+  timezone: z.string().trim().min(1).max(64).optional(),
 });
 export type WsMessageSendPayload = z.infer<typeof WsMessageSendPayloadSchema>;
 

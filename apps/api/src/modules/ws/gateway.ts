@@ -223,6 +223,7 @@ export function registerWsGateway(
               client_msg_id: clientMsgId,
               text,
               reply_to_message_id: requestedReplyId,
+              timezone,
             } = clientEvent.payload;
 
             let validReplyToMessageId: string | null = null;
@@ -283,6 +284,7 @@ export function registerWsGateway(
               userMessageId: userMessage.id,
               userText: text,
               replyToMessageId: validReplyToMessageId,
+              timezone,
               emit: (serverEvent) => {
                 broadcastToRoom(session.roomId, serverEvent);
               },

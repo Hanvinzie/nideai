@@ -110,6 +110,11 @@ export function GroupInfoPanelContent({
                   ? `Aktif${lastLocationGeohash ? ` (area ${lastLocationGeohash})` : ""}`
                   : "Nonaktif — nyalakan agar rekomendasi makan lebih relevan"}
               </p>
+              {locationEnabled && (
+                <p className="mt-1 text-[10.5px] text-zinc-500/90 dark:text-zinc-400/80">
+                  Data cuaca: BMKG
+                </p>
+              )}
             </div>
           </div>
 

@@ -36,6 +36,8 @@ export type BuildScenePromptInput = {
   memorySummary: PromptMemorySummary;
   recentMessages: readonly PromptHistoryMessage[];
   location: PromptLocationContext;
+  timeContext?: string | null;
+  weatherContext?: string | null;
   personas?: readonly PersonaProfile[];
   contextMessageLimit?: number;
   contextMaxCharsPerMsg?: number;
@@ -61,6 +63,7 @@ export function buildCoreRulesPrompt(): string {
     "5. ANTI-PENGULANGAN: Hindari mengulang pembuka kalimat, struktur respons, kata slang, atau emoji yang sudah muncul pada 3 pesan AI terakhir di riwayat percakapan.",
     "6. LARANGAN URL MENTAH: AI DILARANG keras mengetik, mengarang, atau menyisipkan URL Google Maps / tautan `http://` atau `https://` di dalam teks ucapan.",
     "7. KONTEKS KETAT: Selalu utamakan topik dan niat pesan user terbaru.",
+    "8. KESADARAN WAKTU & CUACA: Konteks jam dan cuaca (jika ada di blok dinamis `[KONTEKS REAL-TIME]`) hanyalah kesadaran latar belakang. JANGAN menyebut jam atau cuaca di tiap pesan seperti laporan cuaca; singgung secara natural hanya bila relevan (jam tidur, makan, rencana keluar, hujan/panas). Jika cuaca tidak tersedia, dilarang mengarang cuaca.",
   ].join("\n");
 }
 
@@ -272,6 +275,27 @@ function formatLocationSection(location: PromptLocationContext): string {
   return lines.join("\n");
 }
 
+function formatRealtimeContextSection(
+  timeContext?: string | null,
+  weatherContext?: string | null,
+): string | null {
+  const lines: string[] = [];
+  if (timeContext && timeContext.trim()) {
+    lines.push(`Waktu saat ini (user): ${timeContext.trim()}`);
+  }
+  if (weatherContext && weatherContext.trim()) {
+    lines.push(weatherContext.trim());
+  } else if (timeContext && timeContext.trim()) {
+    lines.push("Cuaca sekitar user: tidak tersedia (dilarang mengarang cuaca).");
+  }
+
+  if (lines.length === 0) {
+    return null;
+  }
+
+  return ["[KONTEKS REAL-TIME]", ...lines].join("\n");
+}
+
 function formatOutputSchemaSection(): string {
   return [
     "=== FORMAT OUTPUT JSON WAJIB ===",
@@ -322,6 +346,10 @@ export function buildScenePrompt(
     input.recentMessages,
     personas,
   );
+  const realtimeSection = formatRealtimeContextSection(
+    input.timeContext,
+    input.weatherContext,
+  );
 
   const userPromptParts = [
     formatMemorySection(input.memorySummary),
@@ -340,6 +368,7 @@ export function buildScenePrompt(
     formatScoringSection(input.scoring),
     "",
     formatLocationSection(input.location),
+    ...(realtimeSection ? ["", realtimeSection] : []),
     "",
     "=== PESAN USER TERBARU ===",
     `[msg:${input.latestUserMessageId.slice(0, 8)}] User (${input.userDisplayName})${replyInfo}: ${input.userText}`,

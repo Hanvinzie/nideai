@@ -7,6 +7,7 @@ import {
 } from "@app/shared-contracts";
 import { env } from "../../config/env.js";
 import { redis as defaultRedis } from "../../lib/redis.js";
+import { resolveValidTimezone } from "../weather/time-context.js";
 
 export const USER_LOCATION_TTL_SEC = 6 * 60 * 60; // 6 hours
 export const PLACES_GEO_CACHE_TTL_SEC = 7 * 24 * 60 * 60; // 7 days
@@ -31,6 +32,7 @@ export const UserLocationSchema = z.object({
   lng: z.number().min(-180).max(180),
   geohash6: z.string().length(6),
   areaHint: z.string().nullable().optional(),
+  timezone: z.string().nullable().optional(),
   updatedAt: z.string().datetime(),
 });
 export type UserLocation = z.infer<typeof UserLocationSchema>;
@@ -283,10 +285,13 @@ export function createPlacesService(
 
   async function syncUserLocation(
     userId: string,
-    coords: { lat: number; lng: number },
+    coords: { lat: number; lng: number; timezone?: string },
   ): Promise<SyncLocationResult> {
     const existing = await getUserLocation(userId);
     const nowIso = deps.now().toISOString();
+    const nextTimezone = coords.timezone
+      ? resolveValidTimezone(coords.timezone)
+      : existing?.timezone ?? null;
 
     if (existing) {
       const distanceMeters = calculateDistanceMeters(
@@ -295,7 +300,30 @@ export function createPlacesService(
         coords.lat,
         coords.lng,
       );
-      if (distanceMeters <= LOCATION_MOVE_THRESHOLD_METERS) {
+      const timezoneChanged =
+        Boolean(coords.timezone) && nextTimezone !== existing.timezone;
+
+      if (distanceMeters <= LOCATION_MOVE_THRESHOLD_METERS && !timezoneChanged) {
+        return {
+          synced: true,
+          updated: false,
+          distance_meters: Math.round(distanceMeters),
+          geohash6: existing.geohash6,
+          updated_at: existing.updatedAt,
+        };
+      }
+
+      if (distanceMeters <= LOCATION_MOVE_THRESHOLD_METERS && timezoneChanged) {
+        const refreshed: UserLocation = {
+          ...existing,
+          timezone: nextTimezone,
+        };
+        await deps.redis.set(
+          userLocKey(userId),
+          JSON.stringify(refreshed),
+          "EX",
+          USER_LOCATION_TTL_SEC,
+        );
         return {
           synced: true,
           updated: false,
@@ -311,6 +339,7 @@ export function createPlacesService(
         lng: coords.lng,
         geohash6,
         areaHint: null,
+        timezone: nextTimezone,
         updatedAt: nowIso,
       };
       await deps.redis.set(
@@ -334,6 +363,7 @@ export function createPlacesService(
       lng: coords.lng,
       geohash6,
       areaHint: null,
+      timezone: nextTimezone,
       updatedAt: nowIso,
     };
     await deps.redis.set(
