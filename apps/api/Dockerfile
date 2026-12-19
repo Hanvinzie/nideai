@@ -20,12 +20,15 @@ RUN pnpm --filter api build
 FROM base AS runner
 WORKDIR /app
 ENV NODE_ENV=production
+COPY --from=builder /app/package.json /app/pnpm-workspace.yaml ./
 COPY --from=builder /app/node_modules ./node_modules
+COPY --from=builder /app/packages/shared-contracts/node_modules ./packages/shared-contracts/node_modules
 COPY --from=builder /app/packages/shared-contracts/dist ./packages/shared-contracts/dist
 COPY --from=builder /app/packages/shared-contracts/package.json ./packages/shared-contracts/
+COPY --from=builder /app/apps/api/node_modules ./apps/api/node_modules
 COPY --from=builder /app/apps/api/dist ./apps/api/dist
 COPY --from=builder /app/apps/api/prisma ./apps/api/prisma
 COPY --from=builder /app/apps/api/package.json ./apps/api/
 
 EXPOSE 8080
-CMD ["sh", "-c", "pnpm --filter api prisma migrate deploy && node apps/api/dist/index.js"]
+CMD ["sh", "-c", "(cd apps/api && ./node_modules/.bin/prisma migrate deploy) && node apps/api/dist/index.js"]
