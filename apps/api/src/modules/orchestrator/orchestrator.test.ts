@@ -15,6 +15,7 @@ process.env.GEMINI_API_KEY = "";
 process.env.GOOGLE_PLACES_API_KEY = "";
 
 const { buildMapsSearchCard } = await import("../places/places.service.js");
+const { PERSONA_ACTIVITY_BOOST } = await import("./topic-scorer.js");
 const {
   DIRECT_TARGET_BONUS,
   MAX_SPEAK_TURNS_PER_WAVE,
@@ -54,7 +55,11 @@ describe("orchestrator/topic-scorer", () => {
     assert.equal(doni.mentioned, true);
     assert.equal(doni.replied_to, false);
     assert.equal(doni.direct_bonus, DIRECT_TARGET_BONUS);
-    assert.equal(doni.score, Number((doni.affinity + 0.5).toFixed(4)));
+    const doniBoost = PERSONA_ACTIVITY_BOOST.ai_doni ?? 0;
+    assert.equal(
+      doni.score,
+      Number((doni.affinity + doniBoost + 0.5).toFixed(4)),
+    );
   });
 
   it("applies +0.50 reply boost when user replies to an AI bubble", () => {

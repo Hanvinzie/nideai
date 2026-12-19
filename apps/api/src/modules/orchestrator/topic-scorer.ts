@@ -6,6 +6,9 @@ export type TopicCategory = keyof TopicAffinity;
 
 export const DIRECT_TARGET_BONUS = 0.5;
 export const SCORE_JITTER_AMPLITUDE = 0.12;
+export const PERSONA_ACTIVITY_BOOST: Readonly<Partial<Record<PersonaId, number>>> = {
+  ai_doni: 0.05,
+};
 
 const CAREER_FINANCE_PATTERNS: readonly RegExp[] = [
   /\b(karier|karir|kerja|kerjaan|kantor|resign|interview|wawancara|lamaran|cv|portofolio|promosi|naik jabatan|rekan kerja|atasan|bos|startup|freelance|bisnis|usaha|side hustle)\b/i,
@@ -96,12 +99,13 @@ export function scoreCandidates(
 
   const candidates: CandidateScore[] = personas.map((persona) => {
     const affinity = persona.core.topic_affinity[topic];
+    const activityBoost = PERSONA_ACTIVITY_BOOST[persona.id] ?? 0;
     const unit = Math.min(1, Math.max(0, randomFn()));
     const jitter = (unit * 2 - 1) * SCORE_JITTER_AMPLITUDE;
     const mentioned = isPersonaMentioned(input.text, persona);
     const repliedTo = input.replyToSenderId === persona.id;
     const directBonus = mentioned || repliedTo ? DIRECT_TARGET_BONUS : 0;
-    const score = Number((affinity + jitter + directBonus).toFixed(4));
+    const score = Number((affinity + activityBoost + jitter + directBonus).toFixed(4));
 
     return {
       persona,
