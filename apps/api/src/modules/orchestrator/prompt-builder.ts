@@ -178,6 +178,11 @@ function formatLocationSection(location: PromptLocationContext): string {
       "- Cukup sarankan jenis/kategori makanan sesuai `food_taste` persona (misalnya 'sate madura', 'nasi goreng tek-tek', 'kopi susu') dan tawarkan untuk mengirim tautan pencarian Google Maps (atau tanyakan daerahnya secara natural jika perlu).",
       "- Saat user mengiyakan/meminta tautan/link pencarian, set `attach_place_card: true`, `referenced_place_id: null`, dan isi `maps_search_query` dengan query pencarian singkat (MAKSIMAL 3 sampai 5 kata, TANPA URL, contoh: `sate madura terdekat` atau `bakmi ayam enak`).",
     );
+    if (location.is_map_confirm) {
+      lines.push(
+        "PENTING: Pesan user terbaru adalah konfirmasi meminta tautan pencarian Google Maps. Pada giliran SPEAK utama yang mengirim/menawarkan tautan, WAJIB set `attach_place_card: true`, `referenced_place_id: null`, dan isi `maps_search_query` dengan 2 sampai 5 kata makanan/tempat dari percakapan sebelumnya (contoh: `sate madura terdekat`). Jangan biarkan `maps_search_query` null.",
+      );
+    }
     return lines.join("\n");
   }
 
