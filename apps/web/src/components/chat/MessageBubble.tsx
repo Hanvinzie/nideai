@@ -92,7 +92,7 @@ export function MessageBubble({
     ? groupReactions(reactions, personaMap, currentUserName)
     : [];
 
-  const spacingClass = isFirstInGroup ? "mt-3" : "mt-0.5";
+  const spacingClass = isFirstInGroup ? "mt-3.5" : "mt-1";
 
   const bubbleRadius = isUser
     ? isLastInGroup

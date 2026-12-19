@@ -263,34 +263,38 @@ export function ChatShell() {
           </div>
         )}
 
-        <MessageList
-          messages={messages}
-          typingSpeakers={typingSpeakers}
-          personaMap={personaMap}
-          currentUserId={currentUserId}
-          currentUserName={currentUserName}
-          isLoadingHistory={isLoadingHistory}
-          isLoadingMore={isLoadingMore}
-          hasMore={hasMore}
-          isKeyboardOpen={isKeyboardOpen}
-          composerFocusTick={composerFocusTick}
-          onLoadMore={loadMoreMessages}
-          onReply={setReplyTarget}
-        />
+        {/* Message area + floating WhatsApp iOS composer overlay */}
+        <div className="relative flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden">
+          <MessageList
+            messages={messages}
+            typingSpeakers={typingSpeakers}
+            personaMap={personaMap}
+            currentUserId={currentUserId}
+            currentUserName={currentUserName}
+            isLoadingHistory={isLoadingHistory}
+            isLoadingMore={isLoadingMore}
+            hasMore={hasMore}
+            isKeyboardOpen={isKeyboardOpen}
+            hasReplyTarget={Boolean(replyTarget)}
+            composerFocusTick={composerFocusTick}
+            onLoadMore={loadMoreMessages}
+            onReply={setReplyTarget}
+          />
 
-        <ChatComposer
-          disabled={!user || !defaultRoomId}
-          replyTarget={replyTarget}
-          personaMap={personaMap}
-          currentUserName={currentUserName}
-          locationEnabled={locationEnabled}
-          isSyncingLocation={isSyncingLocation}
-          isKeyboardOpen={isKeyboardOpen}
-          onSend={handleSend}
-          onCancelReply={() => setReplyTarget(null)}
-          onToggleLocation={handleToggleLocation}
-          onInputFocus={handleComposerFocus}
-        />
+          <ChatComposer
+            disabled={!user || !defaultRoomId}
+            replyTarget={replyTarget}
+            personaMap={personaMap}
+            currentUserName={currentUserName}
+            locationEnabled={locationEnabled}
+            isSyncingLocation={isSyncingLocation}
+            isKeyboardOpen={isKeyboardOpen}
+            onSend={handleSend}
+            onCancelReply={() => setReplyTarget(null)}
+            onToggleLocation={handleToggleLocation}
+            onInputFocus={handleComposerFocus}
+          />
+        </div>
       </main>
 
       {/* Mobile (< lg): overlay drawer/sheet */}

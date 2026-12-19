@@ -114,15 +114,15 @@ export function ChatComposer({
 
   return (
     <div
-      className={`w-full min-w-0 shrink-0 overflow-hidden border-t border-zinc-200 bg-white/95 px-2.5 pt-2 backdrop-blur-md sm:px-3 lg:px-6 xl:px-10 dark:border-zinc-800 dark:bg-zinc-950/95 ${
+      className={`pointer-events-none absolute inset-x-0 bottom-0 z-30 w-full min-w-0 bg-gradient-to-t from-zinc-50/95 via-zinc-50/70 to-transparent px-2.5 pt-8 sm:px-3 lg:px-6 xl:px-10 dark:from-zinc-950/95 dark:via-zinc-950/70 ${
         isKeyboardOpen
           ? "pb-2"
           : "pb-[max(0.75rem,env(safe-area-inset-bottom))]"
       }`}
     >
-      {/* Slide-up quote reply preview */}
+      {/* Floating frosted reply preview pill */}
       {replyTarget && (
-        <div className="animate-quote-bar-in mb-2 flex w-full min-w-0 items-center justify-between gap-2 overflow-hidden rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-900">
+        <div className="pointer-events-auto animate-quote-bar-in mb-2 flex w-full min-w-0 items-center justify-between gap-2 overflow-hidden rounded-2xl border border-black/10 bg-white/85 px-3 py-2 shadow-sm backdrop-blur-md dark:border-white/10 dark:bg-zinc-900/80">
           <div
             className="min-w-0 flex-1 pl-2.5"
             style={{
@@ -145,15 +145,18 @@ export function ChatComposer({
             type="button"
             onClick={onCancelReply}
             aria-label="Batal balas"
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-zinc-500 transition-colors hover:bg-zinc-200 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-zinc-500 transition-colors hover:bg-black/5 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-white/10 dark:hover:text-zinc-100"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="flex w-full min-w-0 items-end gap-2">
-        {/* Passive location toggle */}
+      <form
+        onSubmit={handleSubmit}
+        className="pointer-events-auto flex w-full min-w-0 items-end gap-2"
+      >
+        {/* Floating translucent location pill */}
         <button
           type="button"
           onClick={onToggleLocation}
@@ -169,10 +172,10 @@ export function ChatComposer({
               ? "Lokasi aktif — ketuk untuk mematikan"
               : "Aktifkan lokasi untuk rekomendasi makan sekitar"
           }
-          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition-colors disabled:opacity-60 sm:h-10 sm:w-10 ${
+          className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full border shadow-sm backdrop-blur-md transition-all active:scale-95 disabled:opacity-60 ${
             locationEnabled
-              ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-400"
-              : "border-zinc-200 bg-zinc-100 text-zinc-600 hover:bg-zinc-200 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+              ? "border-emerald-500/35 bg-white/88 text-emerald-600 hover:bg-white dark:border-emerald-400/30 dark:bg-zinc-900/82 dark:text-emerald-400 dark:hover:bg-zinc-800/90"
+              : "border-black/10 bg-white/85 text-zinc-600 hover:bg-white hover:text-zinc-900 dark:border-white/10 dark:bg-zinc-900/80 dark:text-zinc-400 dark:hover:bg-zinc-800/90 dark:hover:text-zinc-100"
           }`}
         >
           {isSyncingLocation ? (
@@ -182,10 +185,16 @@ export function ChatComposer({
           ) : (
             <MapPinOff className="h-4 w-4" aria-hidden="true" />
           )}
+          {locationEnabled && !isSyncingLocation && (
+            <span
+              aria-hidden="true"
+              className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-zinc-900"
+            />
+          )}
         </button>
 
-        {/* Auto-grow textarea */}
-        <div className="flex min-w-0 flex-1 items-end rounded-2xl border border-zinc-300 bg-zinc-50 px-3 py-2 focus-within:border-emerald-500 dark:border-zinc-700 dark:bg-zinc-900 dark:focus-within:border-emerald-500">
+        {/* Floating chat input capsule */}
+        <div className="flex min-h-[44px] min-w-0 flex-1 items-end rounded-[24px] border border-black/10 bg-white/88 px-4 py-2.5 shadow-md backdrop-blur-md transition-colors focus-within:border-emerald-500/60 dark:border-white/10 dark:bg-zinc-900/82 dark:focus-within:border-emerald-400/50">
           <textarea
             ref={textareaRef}
             rows={1}
@@ -196,16 +205,16 @@ export function ChatComposer({
             placeholder="Ketik pesan..."
             disabled={disabled}
             enterKeyHint="enter"
-            className="max-h-[120px] w-full min-w-0 resize-none bg-transparent text-base leading-5 text-zinc-900 placeholder:text-zinc-500 focus:outline-none disabled:opacity-50 lg:text-sm dark:text-zinc-100 dark:placeholder:text-zinc-500"
+            className="max-h-[120px] w-full min-w-0 resize-none bg-transparent text-base leading-5 text-zinc-900 placeholder:text-zinc-500 focus:outline-none disabled:opacity-50 lg:text-sm dark:text-zinc-100 dark:placeholder:text-zinc-400"
           />
         </div>
 
-        {/* Send button */}
+        {/* Floating send pill */}
         <button
           type="submit"
           disabled={!canSend}
           aria-label="Kirim pesan"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white shadow-sm transition-transform hover:bg-emerald-500 active:scale-95 disabled:opacity-40 disabled:hover:bg-emerald-600 sm:h-10 sm:w-10"
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white shadow-md transition-all hover:bg-emerald-500 active:scale-95 disabled:bg-emerald-600/45 disabled:shadow-none disabled:hover:bg-emerald-600/45 dark:bg-emerald-500 dark:hover:bg-emerald-400 dark:disabled:bg-emerald-500/35"
         >
           <Send className="h-4 w-4" aria-hidden="true" />
         </button>

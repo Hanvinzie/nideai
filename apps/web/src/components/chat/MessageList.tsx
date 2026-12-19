@@ -39,6 +39,7 @@ type MessageListProps = {
   isLoadingMore: boolean;
   hasMore: boolean;
   isKeyboardOpen?: boolean;
+  hasReplyTarget?: boolean;
   composerFocusTick?: number;
   onLoadMore: () => Promise<void>;
   onReply: (message: ChatMessageItem) => void;
@@ -60,6 +61,7 @@ export function MessageList({
   isLoadingMore,
   hasMore,
   isKeyboardOpen = false,
+  hasReplyTarget = false,
   composerFocusTick = 0,
   onLoadMore,
   onReply,
@@ -298,12 +300,38 @@ export function MessageList({
     }, 1200);
   }, []);
 
+  const bottomSpacerClass = isKeyboardOpen
+    ? hasReplyTarget
+      ? "pb-36"
+      : "pb-24"
+    : hasReplyTarget
+      ? "pb-[calc(9.5rem+env(safe-area-inset-bottom))]"
+      : "pb-[calc(6rem+env(safe-area-inset-bottom))]";
+
+  const scrollButtonBottomClass = isKeyboardOpen
+    ? hasReplyTarget
+      ? "bottom-32"
+      : "bottom-20"
+    : hasReplyTarget
+      ? "bottom-[calc(8.75rem+env(safe-area-inset-bottom))]"
+      : "bottom-[calc(5.25rem+env(safe-area-inset-bottom))]";
+
+  const typingLabel = useMemo(() => {
+    if (typingSpeakers.length === 0) return "";
+    const names = typingSpeakers.map(
+      (id) => personaMap.get(id)?.displayName ?? id.replace(/^ai_/, ""),
+    );
+    if (names.length === 1) return `${names[0]} sedang mengetik`;
+    if (names.length === 2) return `${names[0]} & ${names[1]} sedang mengetik`;
+    return `${names.slice(0, 2).join(", ")} +${names.length - 2} sedang mengetik`;
+  }, [typingSpeakers, personaMap]);
+
   return (
     <div className="relative flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden">
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className="chat-scroll w-full min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-3 py-3 sm:px-4 lg:px-6 xl:px-10"
+        className={`chat-scroll w-full min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-3 pt-3 sm:px-4 lg:px-6 xl:px-10 ${bottomSpacerClass}`}
       >
         {/* Top pagination loader */}
         {hasMore && (
@@ -418,16 +446,16 @@ export function MessageList({
           );
         })}
 
-        {/* Active multi-AI typing pill */}
+        {/* Active multi-AI typing bubble */}
         {typingSpeakers.length > 0 && (
-          <div className="animate-bubble-in mt-3 flex items-end gap-2">
-            <div className="flex -space-x-2">
+          <div className="animate-bubble-in mt-3.5 flex min-w-0 items-end gap-2">
+            <div className="flex shrink-0 -space-x-2">
               {typingSpeakers.slice(0, 3).map((speakerId) => {
                 const visual = personaMap.get(speakerId);
                 return (
                   <div
                     key={speakerId}
-                    className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-zinc-50 text-[10px] font-bold text-zinc-950 dark:border-zinc-950"
+                    className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-zinc-50 text-[10px] font-bold text-zinc-950 shadow-xs dark:border-zinc-950"
                     style={{
                       backgroundColor: visual?.accentColor ?? "#60A5FA",
                     }}
@@ -438,10 +466,15 @@ export function MessageList({
                 );
               })}
             </div>
-            <div className="inline-flex h-8 items-center gap-1 rounded-2xl rounded-bl-sm border border-zinc-200 bg-white px-3 shadow-xs dark:border-zinc-800 dark:bg-zinc-900">
-              <span className="typing-dot h-1.5 w-1.5 rounded-full bg-zinc-500 dark:bg-zinc-400" />
-              <span className="typing-dot h-1.5 w-1.5 rounded-full bg-zinc-500 dark:bg-zinc-400" />
-              <span className="typing-dot h-1.5 w-1.5 rounded-full bg-zinc-500 dark:bg-zinc-400" />
+            <div className="inline-flex min-w-0 max-w-[75%] items-center gap-2 rounded-2xl rounded-bl-sm border border-zinc-200/90 bg-white px-3 py-2 shadow-xs dark:border-zinc-800/90 dark:bg-zinc-900">
+              <span className="truncate text-[11.5px] font-medium text-zinc-500 dark:text-zinc-400">
+                {typingLabel}
+              </span>
+              <span className="inline-flex shrink-0 items-center gap-1" aria-hidden="true">
+                <span className="typing-dot h-1.5 w-1.5 rounded-full bg-zinc-500 dark:bg-zinc-400" />
+                <span className="typing-dot h-1.5 w-1.5 rounded-full bg-zinc-500 dark:bg-zinc-400" />
+                <span className="typing-dot h-1.5 w-1.5 rounded-full bg-zinc-500 dark:bg-zinc-400" />
+              </span>
             </div>
           </div>
         )}
@@ -455,7 +488,7 @@ export function MessageList({
           type="button"
           onClick={() => scrollToBottom("smooth")}
           aria-label="Gulir ke pesan terbaru"
-          className="animate-bubble-in absolute right-4 bottom-3 z-20 inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3 py-2 text-xs font-semibold text-zinc-800 shadow-lg transition-transform hover:scale-[1.03] active:scale-[0.98] lg:right-6 xl:right-10 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
+          className={`animate-bubble-in absolute right-4 z-20 inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white/92 px-3 py-2 text-xs font-semibold text-zinc-800 shadow-lg backdrop-blur-md transition-transform hover:scale-[1.03] active:scale-[0.98] lg:right-6 xl:right-10 dark:border-zinc-700 dark:bg-zinc-800/92 dark:text-zinc-100 ${scrollButtonBottomClass}`}
         >
           {unreadCount > 0 ? (
             <>
