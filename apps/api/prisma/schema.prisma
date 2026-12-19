@@ -46,6 +46,7 @@ model User {
   refreshSessions RefreshSession[]
   rooms           Room[]
 
+  @@index([accountType, updatedAt])
   @@map("users")
 }
 
@@ -78,6 +79,8 @@ model RefreshSession {
 
   @@index([userId])
   @@index([familyId])
+  @@index([expiresAt])
+  @@index([revokedAt])
   @@map("refresh_sessions")
 }
 

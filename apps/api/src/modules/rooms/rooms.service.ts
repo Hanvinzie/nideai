@@ -1,4 +1,5 @@
 import type { Message as PrismaMessage, PrismaClient } from "@prisma/client";
+import type { Redis } from "ioredis";
 import {
   PlaceCardSchema,
   ReactionSpeakerSchema,
@@ -13,8 +14,10 @@ import { AppError } from "../../app.js";
 import { env, type Env } from "../../config/env.js";
 import { getPublicPersonas } from "../../config/personas.js";
 import { prisma as defaultPrisma } from "../../lib/prisma.js";
+import { redis as defaultRedis } from "../../lib/redis.js";
 import type { AuthContext } from "../../middleware/auth.js";
 import { toUserPublic } from "../auth/index.js";
+import { maybeRunMaintenanceAsync } from "../maintenance/cleanup.service.js";
 
 const DEFAULT_ROOM_TITLE = "Grup Tongkrongan";
 
@@ -105,6 +108,12 @@ export type RoomsServiceConfig = {
   googleOAuthEnabled: boolean;
 };
 
+export type ResetRoomResponse = {
+  reset: true;
+  room_id: string;
+  deleted_messages: number;
+};
+
 export function createRoomsService(
   prisma: PrismaClient = defaultPrisma,
   config: RoomsServiceConfig = {
@@ -117,6 +126,7 @@ export function createRoomsService(
         env.FRONTEND_AUTH_CALLBACK_URL,
     ),
   },
+  redis: Pick<Redis, "del" | "connect"> & { status?: string } = defaultRedis,
 ) {
   async function ensureDefaultRoom(userId: string): Promise<string> {
     const existing = await prisma.room.findFirst({
@@ -138,6 +148,8 @@ export function createRoomsService(
   }
 
   async function getBootstrap(auth: AuthContext | null): Promise<BootstrapResponse> {
+    void maybeRunMaintenanceAsync();
+
     const baseResponse: BootstrapResponse = {
       auth_mode: mapAuthMode(config.authMode),
       features: {
@@ -233,10 +245,58 @@ export function createRoomsService(
     };
   }
 
+  async function resetRoom(
+    auth: AuthContext,
+    roomId: string,
+  ): Promise<ResetRoomResponse> {
+    const room = await prisma.room.findUnique({
+      where: { id: roomId },
+      select: { id: true, userId: true },
+    });
+
+    if (!room) {
+      throw new AppError(404, "NOT_FOUND", "Room not found");
+    }
+
+    if (room.userId !== auth.userId) {
+      throw new AppError(403, "FORBIDDEN", "You do not have access to this room");
+    }
+
+    const deletedMessages = await prisma.$transaction(async (tx) => {
+      const deleted = await tx.message.deleteMany({
+        where: { roomId: room.id },
+      });
+      await tx.memorySummary.deleteMany({
+        where: { roomId: room.id },
+      });
+      await tx.room.update({
+        where: { id: room.id },
+        data: { lastMessageAt: new Date() },
+      });
+      return deleted.count;
+    });
+
+    try {
+      if (redis.status === "wait") {
+        await redis.connect();
+      }
+      await redis.del(`session:places:${room.id}`, `room:turn:${room.id}`);
+    } catch {
+      // Best-effort Redis session cleanup
+    }
+
+    return {
+      reset: true,
+      room_id: room.id,
+      deleted_messages: deletedMessages,
+    };
+  }
+
   return {
     ensureDefaultRoom,
     getBootstrap,
     getRoomMessages,
+    resetRoom,
   };
 }
 

@@ -15,6 +15,7 @@ import { pingDatabase } from "./lib/prisma.js";
 import { pingRedis } from "./lib/redis.js";
 import type { AuthContext } from "./middleware/auth.js";
 import { createAuthRouter } from "./modules/auth/index.js";
+import { createMaintenanceRouter } from "./modules/maintenance/index.js";
 import { createPlacesRouter } from "./modules/places/index.js";
 import { createRoomsRouter } from "./modules/rooms/index.js";
 import {
@@ -179,6 +180,7 @@ export function createAppWithWs(): {
   app.route("/", createAuthRouter(defaultHook.defaultHook));
   app.route("/", createRoomsRouter(defaultHook.defaultHook));
   app.route("/", createPlacesRouter(defaultHook.defaultHook));
+  app.route("/", createMaintenanceRouter(defaultHook.defaultHook));
   registerWsGateway(app, upgradeWebSocket);
 
   app.doc("/openapi.json", {

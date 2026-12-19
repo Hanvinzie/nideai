@@ -5,6 +5,7 @@ import { env } from "../../config/env.js";
 import { PERSONAS } from "../../config/personas.js";
 import { prisma } from "../../lib/prisma.js";
 import { redis } from "../../lib/redis.js";
+import { maybeRunMaintenanceAsync } from "../maintenance/cleanup.service.js";
 
 export const MEMORY_COMPACT_BATCH_SIZE = 15;
 export const MEMORY_SUMMARY_MAX_WORDS = 180;
@@ -199,6 +200,7 @@ export async function compactRoomMemoryIfNeeded(roomId: string): Promise<boolean
       },
     });
 
+    void maybeRunMaintenanceAsync();
     return true;
   } finally {
     await redis.del(compactLockKey(roomId)).catch(() => undefined);

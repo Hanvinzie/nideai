@@ -1,3 +1,4 @@
+import { env } from "../../config/env.js";
 import { PERSONAS, type PersonaProfile } from "../../config/personas.js";
 import type { PlaceItem } from "../places/places.service.js";
 import type { TopicScoringResult } from "./topic-scorer.js";
@@ -35,6 +36,8 @@ export type BuildScenePromptInput = {
   recentMessages: readonly PromptHistoryMessage[];
   location: PromptLocationContext;
   personas?: readonly PersonaProfile[];
+  contextMessageLimit?: number;
+  contextMaxCharsPerMsg?: number;
 };
 
 export type BuiltScenePrompt = {
@@ -122,17 +125,37 @@ function formatMemorySection(memory: PromptMemorySummary): string {
   ].join("\n");
 }
 
+export function truncateContextMessageText(
+  text: string,
+  maxChars: number,
+): string {
+  if (maxChars <= 0 || text.length <= maxChars) {
+    return text;
+  }
+  if (maxChars <= 3) {
+    return "...".slice(0, maxChars);
+  }
+  const cut = text.slice(0, maxChars - 3).trimEnd();
+  return `${cut}...`;
+}
+
 function formatHistorySection(
   messages: readonly PromptHistoryMessage[],
   userDisplayName: string,
   personas: readonly PersonaProfile[],
+  messageLimit: number,
+  maxCharsPerMsg: number,
 ): string {
   if (messages.length === 0) {
     return "=== RIWAYAT TERAKHIR ===\n(Belum ada pesan sebelumnya)";
   }
+  const safeLimit = Math.max(1, messageLimit);
+  const sliced = messages.slice(-safeLimit);
+  const fullTailStartIdx = Math.max(0, sliced.length - 2);
+
   const nameById = new Map(personas.map((p) => [p.id as string, p.display_name]));
-  const lines = ["=== 15 PESAN TERAKHIR ==="];
-  for (const msg of messages) {
+  const lines = [`=== ${sliced.length} PESAN TERAKHIR ===`];
+  sliced.forEach((msg, idx) => {
     const senderLabel =
       msg.sender_type === "user"
         ? `User (${userDisplayName})`
@@ -143,10 +166,14 @@ function formatHistorySection(
       ? ` (reply ke msg:${msg.reply_to_message_id.slice(0, 8)})`
       : "";
     const placeSuffix = msg.place_name ? ` [PlaceCard: ${msg.place_name}]` : "";
+    const displayText =
+      idx < fullTailStartIdx
+        ? truncateContextMessageText(msg.canonical_text, maxCharsPerMsg)
+        : msg.canonical_text;
     lines.push(
-      `[msg:${msg.id.slice(0, 8)}] ${senderLabel}${replySuffix}: ${msg.canonical_text}${placeSuffix}`,
+      `[msg:${msg.id.slice(0, 8)}] ${senderLabel}${replySuffix}: ${displayText}${placeSuffix}`,
     );
-  }
+  });
   return lines.join("\n");
 }
 
@@ -234,10 +261,20 @@ export function buildScenePrompt(
     ? ` (user sedang me-reply pesan id=${input.replyToMessageId.slice(0, 8)})`
     : "";
 
+  const contextLimit = input.contextMessageLimit ?? env.CONTEXT_MESSAGE_LIMIT;
+  const maxCharsPerMsg =
+    input.contextMaxCharsPerMsg ?? env.CONTEXT_MAX_CHARS_PER_MSG;
+
   const userPrompt = [
     formatMemorySection(input.memorySummary),
     "",
-    formatHistorySection(input.recentMessages, input.userDisplayName, personas),
+    formatHistorySection(
+      input.recentMessages,
+      input.userDisplayName,
+      personas,
+      contextLimit,
+      maxCharsPerMsg,
+    ),
     "",
     formatScoringSection(input.scoring),
     "",

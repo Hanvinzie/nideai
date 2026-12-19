@@ -19,6 +19,12 @@ const RoomIdParamsSchema = z.object({
   roomId: z.string().uuid(),
 });
 
+const ResetRoomResponseSchema = z.object({
+  reset: z.literal(true),
+  room_id: z.string().uuid(),
+  deleted_messages: z.number().int().nonnegative(),
+});
+
 const bootstrapRoute = createRoute({
   method: "get",
   path: "/v1/bootstrap",
@@ -91,6 +97,51 @@ const getRoomMessagesRoute = createRoute({
   },
 });
 
+const resetRoomRoute = createRoute({
+  method: "post",
+  path: "/v1/rooms/{roomId}/reset",
+  tags: ["Rooms"],
+  summary: "Clear room messages, memory summary, and active Redis session state",
+  middleware: [requireAuth] as const,
+  request: {
+    params: RoomIdParamsSchema,
+  },
+  responses: {
+    200: {
+      description: "Room cleared",
+      content: {
+        "application/json": {
+          schema: createApiSuccessSchema(ResetRoomResponseSchema),
+        },
+      },
+    },
+    401: {
+      description: "Authentication required",
+      content: {
+        "application/json": {
+          schema: ApiErrorResponseSchema,
+        },
+      },
+    },
+    403: {
+      description: "Forbidden",
+      content: {
+        "application/json": {
+          schema: ApiErrorResponseSchema,
+        },
+      },
+    },
+    404: {
+      description: "Room not found",
+      content: {
+        "application/json": {
+          schema: ApiErrorResponseSchema,
+        },
+      },
+    },
+  },
+});
+
 export function createRoomsRouter(
   defaultHook?: NonNullable<
     ConstructorParameters<typeof OpenAPIHono<AppEnv>>[0]
@@ -111,6 +162,13 @@ export function createRoomsRouter(
     const { roomId } = c.req.valid("param");
     const query = c.req.valid("query");
     const data = await roomsService.getRoomMessages(auth, roomId, query);
+    return c.json({ data }, 200);
+  });
+
+  router.openapi(resetRoomRoute, async (c) => {
+    const auth = getAuth(c);
+    const { roomId } = c.req.valid("param");
+    const data = await roomsService.resetRoom(auth, roomId);
     return c.json({ data }, 200);
   });
 

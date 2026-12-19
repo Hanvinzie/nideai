@@ -79,6 +79,19 @@ export const EnvSchema = z.object({
     .optional()
     .default("")
     .transform((value) => value.trim()),
+
+  CONTEXT_MESSAGE_LIMIT: z.coerce.number().int().min(2).max(50).default(12),
+  CONTEXT_MAX_CHARS_PER_MSG: z.coerce.number().int().min(50).max(2000).default(350),
+  ROOM_MAX_MESSAGES: z.coerce.number().int().min(30).max(5000).default(200),
+  MESSAGE_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+  GUEST_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(14),
+  TOKEN_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(7),
+  CLEANUP_INTERVAL_SEC: z.coerce.number().int().min(60).max(604800).default(43200),
+  CLEANUP_SECRET: z
+    .string()
+    .optional()
+    .default("")
+    .transform((value) => value.trim()),
 });
 
 export type Env = z.infer<typeof EnvSchema>;
