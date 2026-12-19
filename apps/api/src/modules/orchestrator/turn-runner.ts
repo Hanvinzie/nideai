@@ -26,7 +26,11 @@ import {
   type PromptHistoryMessage,
 } from "./prompt-builder.js";
 import { sceneGenerator } from "./scene-generator.js";
-import { scoreCandidates } from "./topic-scorer.js";
+import {
+  extractRecentSpeakerCounts,
+  rollWaveDynamics,
+  scoreCandidates,
+} from "./topic-scorer.js";
 
 export const ROOM_TURN_TTL_SEC = 300;
 export const MIN_TYPING_DELAY_MS = 700;
@@ -487,9 +491,15 @@ export async function processUserChatTurn(
         };
       });
 
+    const recentSpeakers = extractRecentSpeakerCounts(recentMessages, 2);
     const scoring = scoreCandidates({
       text: input.userText,
       replyToSenderId: replyMessage?.senderId ?? null,
+      recentSpeakers,
+    });
+    const waveDynamics = rollWaveDynamics({
+      topic: scoring.topic,
+      candidates: scoring.candidates,
     });
 
     const isLocationTopic =
@@ -532,6 +542,7 @@ export async function processUserChatTurn(
       latestUserMessageId: input.userMessageId,
       replyToMessageId: input.replyToMessageId,
       scoring,
+      waveDynamics,
       memorySummary: memorySummary
         ? {
             summary_text: memorySummary.summaryText,
@@ -548,7 +559,10 @@ export async function processUserChatTurn(
       },
     });
 
-    const scene = await sceneGenerator.generateScene(prompt);
+    const scene = await sceneGenerator.generateScene(prompt, {
+      maxSpeakTurns: waveDynamics.targetSpeakCount,
+      maxReactTurns: waveDynamics.maxReactCount,
+    });
 
     if (!(await isWaveActive(input.roomId, input.waveId))) {
       return;

@@ -1,7 +1,7 @@
 import { env } from "../../config/env.js";
 import { PERSONAS, type PersonaProfile } from "../../config/personas.js";
 import type { PlaceItem } from "../places/places.service.js";
-import type { TopicScoringResult } from "./topic-scorer.js";
+import type { TopicScoringResult, WaveDynamics } from "./topic-scorer.js";
 
 export type PromptHistoryMessage = {
   id: string;
@@ -32,6 +32,7 @@ export type BuildScenePromptInput = {
   latestUserMessageId: string;
   replyToMessageId: string | null;
   scoring: TopicScoringResult;
+  waveDynamics?: WaveDynamics;
   memorySummary: PromptMemorySummary;
   recentMessages: readonly PromptHistoryMessage[];
   location: PromptLocationContext;
@@ -54,10 +55,12 @@ export function buildCoreRulesPrompt(): string {
     "Kamu adalah sutradara percakapan grup tongkrongan berisi 5 teman dekat AI (Raka, Sari, Bima, Nadia, Doni) dan 1 user manusia.",
     "ATURAN WAJIB:",
     "1. ANTI-ASISTEN: Dilarang keras berbicara seperti asisten AI, customer service, atau chatbot (jangan katakan 'Sebagai AI', 'Ada yang bisa saya bantu?', jangan pakai daftar bernomor/bullet panjang atau salam formal).",
-    "2. HAK DIAM (SILENT): Tidak semua anggota harus membalas. Buat 0 sampai maksimal 3 aksi SPEAK dalam `turns`, dan masukkan anggota yang tidak bicara ke `silent_members`. Anggota dengan skor rendah sebaiknya masuk `silent_members` atau cukup `REACT` dengan 1 emoji.",
-    "3. DINAMIKA ALAMI: Anggota boleh saling menimpali (`reply_to_ref` berisi `speaker_id` giliran sebelumnya di wave ini, atau `\"user_latest\"` untuk membalas pesan user terbaru). Jangan mengulang poin yang sama antar AI.",
-    "4. LARANGAN URL MENTAH: AI DILARANG keras mengetik, mengarang, atau menyisipkan URL Google Maps / tautan `http://` atau `https://` di dalam teks ucapan.",
-    "5. KONTEKS KETAT: Selalu utamakan topik dan niat pesan user terbaru.",
+    "2. HAK DIAM (SILENT): Tidak semua anggota harus membalas. Ikuti target jumlah `SPEAK` dari `waveMode` pada bagian dinamis (antara 1 sampai maksimal 4 aksi `SPEAK` di mode `ramai`), dan masukkan anggota yang tidak bicara/react ke `silent_members`.",
+    "3. ANTI-TEMPLATE STRUKTUR: Dilarang memakai pola berulang seperti 'validasi -> opini -> tutup dengan pertanyaan balik'. Tidak semua balasan harus diakhiri pertanyaan—banyak obrolan teman nyata cukup berhenti di komentar, celetukan, atau reaksi santai.",
+    "4. BANTER GRUP NYATA: AI ke-2, ke-3 (dan ke-4 bila mode `ramai`) didorong untuk menanggapi, menyambung, menggoda, atau bercanda soal ucapan AI sebelumnya (`reply_to_ref` berisi `speaker_id` giliran sebelumnya di wave ini), bukan semuanya bicara lurus ke user secara paralel. Jangan mengulang poin yang sama antar AI.",
+    "5. ANTI-PENGULANGAN: Hindari mengulang pembuka kalimat, struktur respons, kata slang, atau emoji yang sudah muncul pada 3 pesan AI terakhir di riwayat percakapan.",
+    "6. LARANGAN URL MENTAH: AI DILARANG keras mengetik, mengarang, atau menyisipkan URL Google Maps / tautan `http://` atau `https://` di dalam teks ucapan.",
+    "7. KONTEKS KETAT: Selalu utamakan topik dan niat pesan user terbaru.",
   ].join("\n");
 }
 
@@ -67,9 +70,10 @@ export function buildCoreRulesPrompt(): string {
 export function buildChatChannelAdapterPrompt(): string {
   return [
     "=== CHAT CHANNEL ADAPTER ===",
-    "- Format teks chat grup kasual WhatsApp/Telegram: singkat, natural, tidak kaku.",
+    "- Format teks chat grup kasual WhatsApp/Telegram: natural, hidup, dan tidak kaku.",
+    "- VARIASI RITME & PANJANG: Variasikan panjang teks secara natural sesuai konteks—ada balasan yang cuma 2-6 kata, ada yang 1-2 kalimat pendek, ada yang pecah jadi 2 bubble. Jangan semua persona menulis panjang dan ritme yang seragam.",
     "- Multi-bubble: tiap aksi `SPEAK` boleh mengirim 1-3 bubble pendek (masing-masing maks 280 karakter) sesuai `max_bubbles_per_turn` masing-masing persona. Jangan menulis paragraf panjang.",
-    "- Gunakan gaya bahasa, huruf besar/kecil, tanda baca, slang, dan kebiasaan emoji tiap persona secara konsisten.",
+    "- Gaya bahasa, slang, dan emoji tiap persona bersifat kontekstual dan opsional—jangan dipaksa muncul di tiap pesan.",
     "- Jika aksi adalah `REACT`, isi `emoji` (1 emoji) dan JANGAN isi `bubbles`.",
     "- Jika aksi adalah `SPEAK`, isi `bubbles` (array 1-3 string pendek) dan JANGAN isi `emoji`.",
   ].join("\n");
@@ -90,6 +94,54 @@ function formatPersonasSection(personas: readonly PersonaProfile[]): string {
   return lines.join("\n");
 }
 
+function formatWaveDynamicsSection(waveDynamics?: WaveDynamics): string {
+  if (!waveDynamics) {
+    return [
+      "=== DINAMIKA WAVE ===",
+      "mode: normal | target_speak_count: 2-3 | max_react_count: 2",
+      "Arahkan giliran secara natural; jika ada lebih dari 1 penjawab, buat penjawab berikutnya menyambung ucapan AI sebelumnya.",
+    ].join("\n");
+  }
+
+  const modeHint =
+    waveDynamics.waveMode === "sepi"
+      ? "Grup lagi agak santai/sepi. Cukup 1 AI yang merespons pas dengan situasi, plus opsional 0-1 reaksi ringan dari anggota lain."
+      : waveDynamics.waveMode === "ramai"
+        ? "Grup lagi hidup/ramai! Buat para AI saling menimpali, menyambung ide, atau melempar banter ringan antar anggota (gunakan `reply_to_ref` ke `speaker_id` sebelumnya)."
+        : "Tempo obrolan normal. Buat 2-3 AI merespons dengan ritme berbeda dan usahakan AI ke-2/ke-3 ikut menanggapi ucapan AI sebelumnya.";
+
+  const overrideNote = waveDynamics.isDirectTargetOverride
+    ? " Catatan: user menyebut/me-reply AI tertentu secara langsung, pastikan AI tersebut WAJIB masuk sebagai `SPEAK`."
+    : "";
+
+  return [
+    "=== DINAMIKA WAVE ===",
+    `wave_mode: ${waveDynamics.waveMode} | target_speak_count: ${waveDynamics.targetSpeakCount} | max_react_count: ${waveDynamics.maxReactCount}`,
+    `${modeHint}${overrideNote}`,
+  ].join("\n");
+}
+
+function formatRecentAiAntiRepeatCue(
+  messages: readonly PromptHistoryMessage[],
+  personas: readonly PersonaProfile[],
+): string | null {
+  const recentAi = messages.filter((m) => m.sender_type === "ai").slice(-3);
+  if (recentAi.length === 0) {
+    return null;
+  }
+  const nameById = new Map(personas.map((p) => [p.id as string, p.display_name]));
+  const snippets = recentAi.map((m) => {
+    const name = nameById.get(m.sender_id) ?? m.sender_id;
+    const preview = truncateContextMessageText(m.canonical_text.trim(), 70);
+    return `- ${name}: "${preview}"`;
+  });
+  return [
+    "=== CEK ANTI-PENGULANGAN (3 PESAN AI TERAKHIR) ===",
+    "Jangan mengulang pembuka kalimat, struktur respons, kata slang, atau emoji dari pesan berikut:",
+    ...snippets,
+  ].join("\n");
+}
+
 function formatScoringSection(scoring: TopicScoringResult): string {
   const lines = [
     "=== HINT KANDIDAT & TOPIK ===",
@@ -100,13 +152,14 @@ function formatScoringSection(scoring: TopicScoringResult): string {
     const tags: string[] = [];
     if (c.mentioned) tags.push("MENTIONED");
     if (c.replied_to) tags.push("REPLIED_TO");
+    if (c.cooldown_penalty > 0) tags.push(`COOLDOWN -${c.cooldown_penalty.toFixed(2)}`);
     const tagStr = tags.length > 0 ? ` [${tags.join(", ")}]` : "";
     lines.push(
       `- ${c.persona_id} (${c.persona.display_name}): score=${c.score.toFixed(2)} (affinity=${c.affinity.toFixed(2)})${tagStr}`,
     );
   }
   lines.push(
-    "Panduan: Prioritaskan kandidat skor teratas untuk memimpin balasan. Jika ada yang MENTIONED/REPLIED_TO, dia wajib merespons. Kandidat skor rendah (<0.40) sebaiknya diam (`silent_members`) atau cukup `REACT`.",
+    "Panduan: Prioritaskan kandidat skor teratas sesuai `target_speak_count`. Jika ada yang MENTIONED/REPLIED_TO, dia wajib merespons (`SPEAK`). Kandidat bertanda COOLDOWN sebaiknya bergantian memberi ruang ke teman lain kecuali di-mention/di-reply.",
   );
   return lines.join("\n");
 }
@@ -238,7 +291,7 @@ function formatOutputSchemaSection(): string {
     "  ],",
     '  "silent_members": ["ai_doni"]',
     "}",
-    "Batas keras: `turns` maksimal 5 item dan maksimal 3 item `action: \"SPEAK\"`.",
+    "Batas keras: `turns` maksimal 5 item dan maksimal 4 item `action: \"SPEAK\"` (ikuti `target_speak_count` pada `DINAMIKA WAVE`).",
   ].join("\n");
 }
 
@@ -265,7 +318,12 @@ export function buildScenePrompt(
   const maxCharsPerMsg =
     input.contextMaxCharsPerMsg ?? env.CONTEXT_MAX_CHARS_PER_MSG;
 
-  const userPrompt = [
+  const antiRepeatCue = formatRecentAiAntiRepeatCue(
+    input.recentMessages,
+    personas,
+  );
+
+  const userPromptParts = [
     formatMemorySection(input.memorySummary),
     "",
     formatHistorySection(
@@ -275,6 +333,9 @@ export function buildScenePrompt(
       contextLimit,
       maxCharsPerMsg,
     ),
+    ...(antiRepeatCue ? ["", antiRepeatCue] : []),
+    "",
+    formatWaveDynamicsSection(input.waveDynamics),
     "",
     formatScoringSection(input.scoring),
     "",
@@ -282,7 +343,9 @@ export function buildScenePrompt(
     "",
     "=== PESAN USER TERBARU ===",
     `[msg:${input.latestUserMessageId.slice(0, 8)}] User (${input.userDisplayName})${replyInfo}: ${input.userText}`,
-  ].join("\n");
+  ];
+
+  const userPrompt = userPromptParts.join("\n");
 
   return {
     systemInstruction,

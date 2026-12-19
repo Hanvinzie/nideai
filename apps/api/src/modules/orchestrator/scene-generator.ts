@@ -9,8 +9,15 @@ import { env } from "../../config/env.js";
 import { PERSONAS } from "../../config/personas.js";
 import type { BuiltScenePrompt } from "./prompt-builder.js";
 
-export const MAX_SPEAK_TURNS_PER_WAVE = 3;
+export const MAX_SPEAK_TURNS_PER_WAVE = 4;
 export const MAX_TOTAL_TURNS_PER_WAVE = 5;
+export const GEMINI_TEMPERATURE = 0.9;
+export const GEMINI_TOP_P = 0.95;
+
+export type EnforceSceneConstraintsOptions = {
+  maxSpeakTurns?: number;
+  maxReactTurns?: number;
+};
 
 const PERSONA_IDS: readonly PersonaId[] = PERSONAS.map((p) => p.id);
 
@@ -88,7 +95,8 @@ export function createGeminiSceneClient(
           systemInstruction: prompt.systemInstruction,
           responseMimeType: "application/json",
           responseSchema: GEMINI_SCENE_SCHEMA,
-          temperature: 0.75,
+          temperature: GEMINI_TEMPERATURE,
+          topP: GEMINI_TOP_P,
         },
       });
 
@@ -108,12 +116,33 @@ function sanitizeBubbles(bubbles: readonly string[] | undefined): string[] {
     .map((b) => (b.length > 280 ? `${b.slice(0, 277)}...` : b));
 }
 
-export function enforceSceneConstraints(raw: SceneOutput): SceneOutput {
+export function enforceSceneConstraints(
+  raw: SceneOutput,
+  options: EnforceSceneConstraintsOptions = {},
+): SceneOutput {
+  const effectiveMaxSpeak = Math.min(
+    MAX_SPEAK_TURNS_PER_WAVE,
+    Math.max(0, Math.floor(options.maxSpeakTurns ?? MAX_SPEAK_TURNS_PER_WAVE)),
+  );
+  const effectiveMaxReact =
+    options.maxReactTurns !== undefined
+      ? Math.min(
+          MAX_TOTAL_TURNS_PER_WAVE,
+          Math.max(0, Math.floor(options.maxReactTurns)),
+        )
+      : undefined;
+
   const keptTurns: SceneTurn[] = [];
   const silentSet = new Set<string>(raw.silent_members);
+  const seenSpeakers = new Set<string>();
   let speakCount = 0;
+  let reactCount = 0;
 
   for (const turn of raw.turns) {
+    if (seenSpeakers.has(turn.speaker_id)) {
+      continue;
+    }
+
     if (keptTurns.length >= MAX_TOTAL_TURNS_PER_WAVE) {
       silentSet.add(turn.speaker_id);
       continue;
@@ -126,12 +155,13 @@ export function enforceSceneConstraints(raw: SceneOutput): SceneOutput {
         continue;
       }
 
-      if (speakCount >= MAX_SPEAK_TURNS_PER_WAVE) {
+      if (speakCount >= effectiveMaxSpeak) {
         silentSet.add(turn.speaker_id);
         continue;
       }
 
       speakCount += 1;
+      seenSpeakers.add(turn.speaker_id);
       keptTurns.push({
         speaker_id: turn.speaker_id,
         reply_to_ref: turn.reply_to_ref,
@@ -147,6 +177,12 @@ export function enforceSceneConstraints(raw: SceneOutput): SceneOutput {
         silentSet.add(turn.speaker_id);
         continue;
       }
+      if (effectiveMaxReact !== undefined && reactCount >= effectiveMaxReact) {
+        silentSet.add(turn.speaker_id);
+        continue;
+      }
+      reactCount += 1;
+      seenSpeakers.add(turn.speaker_id);
       keptTurns.push({
         speaker_id: turn.speaker_id,
         reply_to_ref: turn.reply_to_ref,
@@ -193,7 +229,10 @@ export type SceneGeneratorDeps = {
 export function createSceneGenerator(deps: SceneGeneratorDeps = {}) {
   const model = deps.model ?? env.GEMINI_MODEL;
 
-  async function generateScene(prompt: BuiltScenePrompt): Promise<SceneOutput> {
+  async function generateScene(
+    prompt: BuiltScenePrompt,
+    constraints?: EnforceSceneConstraintsOptions,
+  ): Promise<SceneOutput> {
     const client =
       deps.client !== undefined ? deps.client : createGeminiSceneClient();
     if (!client) {
@@ -223,7 +262,7 @@ export function createSceneGenerator(deps: SceneGeneratorDeps = {}) {
         );
         return emptyScene();
       }
-      return enforceSceneConstraints(validated.data);
+      return enforceSceneConstraints(validated.data, constraints);
     } catch (error) {
       console.warn("[orchestrator] Failed to parse LLM JSON output:", error);
       return emptyScene();

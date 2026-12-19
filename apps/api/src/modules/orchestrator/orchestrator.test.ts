@@ -15,7 +15,12 @@ process.env.GEMINI_API_KEY = "";
 process.env.GOOGLE_PLACES_API_KEY = "";
 
 const { buildMapsSearchCard } = await import("../places/places.service.js");
-const { PERSONA_ACTIVITY_BOOST } = await import("./topic-scorer.js");
+const {
+  PERSONA_ACTIVITY_BOOST,
+  RECENCY_COOLDOWN_PENALTY,
+  extractRecentSpeakerCounts,
+  rollWaveDynamics,
+} = await import("./topic-scorer.js");
 const {
   DIRECT_TARGET_BONUS,
   MAX_SPEAK_TURNS_PER_WAVE,
@@ -88,10 +93,98 @@ describe("orchestrator/topic-scorer", () => {
       assert.equal(candidate.jitter, SCORE_JITTER_AMPLITUDE);
     }
   });
+
+  it("rolls sepi/normal/ramai wave distributions matching ~18/57/25 weights", () => {
+    // Deterministic pseudo-random sequence (LCG) for reproducible distribution check
+    let seed = 42;
+    const nextRand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+
+    const counts = { sepi: 0, normal: 0, ramai: 0 };
+    let speakSum = 0;
+    const samples = 5000;
+
+    for (let i = 0; i < samples; i += 1) {
+      const result = rollWaveDynamics({
+        topic: i % 2 === 0 ? "receh_santai" : "karier_finansial",
+        randomFn: nextRand,
+      });
+      counts[result.waveMode] += 1;
+      speakSum += result.targetSpeakCount;
+    }
+
+    const sepiRatio = counts.sepi / samples;
+    const normalRatio = counts.normal / samples;
+    const ramaiRatio = counts.ramai / samples;
+    const avgSpeak = speakSum / samples;
+
+    assert.ok(sepiRatio > 0.14 && sepiRatio < 0.22, `sepiRatio=${sepiRatio}`);
+    assert.ok(normalRatio > 0.52 && normalRatio < 0.62, `normalRatio=${normalRatio}`);
+    assert.ok(ramaiRatio > 0.21 && ramaiRatio < 0.29, `ramaiRatio=${ramaiRatio}`);
+    assert.ok(avgSpeak >= 2.0 && avgSpeak <= 3.0, `avgSpeak=${avgSpeak}`);
+  });
+
+  it("handles direct target override in rollWaveDynamics", () => {
+    // 1 target during sepi remains allowed alone
+    const singleTargetSepi = rollWaveDynamics({
+      directTargetCount: 1,
+      randomFn: () => 0.05,
+    });
+    assert.equal(singleTargetSepi.waveMode, "sepi");
+    assert.equal(singleTargetSepi.targetSpeakCount, 1);
+    assert.equal(singleTargetSepi.isDirectTargetOverride, true);
+
+    // 2 targets during sepi promotes to normal with at least 2 speakers
+    const multiTarget = rollWaveDynamics({
+      directTargetCount: 2,
+      randomFn: () => 0.05,
+    });
+    assert.equal(multiTarget.waveMode, "normal");
+    assert.equal(multiTarget.targetSpeakCount, 2);
+    assert.equal(multiTarget.isDirectTargetOverride, true);
+  });
+
+  it("applies recency cooldown penalty for speakers in the last 2 turns unless directly targeted", () => {
+    const history = [
+      { sender_type: "user" as const, sender_id: "user-1" },
+      { sender_type: "ai" as const, sender_id: "ai_bima" },
+      { sender_type: "ai" as const, sender_id: "ai_nadia" },
+      { sender_type: "user" as const, sender_id: "user-1" },
+      { sender_type: "ai" as const, sender_id: "ai_bima" },
+    ];
+    const recentCounts = extractRecentSpeakerCounts(history, 2);
+    assert.equal(recentCounts.ai_bima, 2);
+    assert.equal(recentCounts.ai_nadia, 1);
+
+    const scored = scoreCandidates({
+      text: "laper nih pengen makan sate",
+      recentSpeakers: recentCounts,
+      randomFn: () => 0.5,
+    });
+    const bima = scored.candidates.find((c) => c.persona_id === "ai_bima");
+    const nadia = scored.candidates.find((c) => c.persona_id === "ai_nadia");
+    assert.ok(bima);
+    assert.ok(nadia);
+    assert.equal(bima.cooldown_penalty, Number((2 * RECENCY_COOLDOWN_PENALTY).toFixed(4)));
+    assert.equal(nadia.cooldown_penalty, RECENCY_COOLDOWN_PENALTY);
+
+    // Mentioned speaker is exempt from cooldown penalty
+    const mentioned = scoreCandidates({
+      text: "@bima gimana menurut lu",
+      recentSpeakers: recentCounts,
+      randomFn: () => 0.5,
+    });
+    const mentionedBima = mentioned.candidates.find((c) => c.persona_id === "ai_bima");
+    assert.ok(mentionedBima);
+    assert.equal(mentionedBima.mentioned, true);
+    assert.equal(mentionedBima.cooldown_penalty, 0);
+  });
 });
 
 describe("orchestrator/scene-generator", () => {
-  it("caps SPEAK actions to maximum 3 per wave using mock LLM (single call)", async () => {
+  it("allows up to 4 SPEAK actions in ramai mode and trims to targetSpeakCount (single call)", async () => {
     let callCount = 0;
     const rawLlmPayload: SceneOutput = {
       turns: [
@@ -148,12 +241,19 @@ describe("orchestrator/scene-generator", () => {
       text: "laper nih makan apa ya",
       randomFn: () => 0.5,
     });
+    const ramaiWave = {
+      waveMode: "ramai" as const,
+      targetSpeakCount: 4,
+      maxReactCount: 1,
+      isDirectTargetOverride: false,
+    };
     const prompt = buildScenePrompt({
       userText: "laper nih makan apa ya",
       userDisplayName: "Tester",
       latestUserMessageId: "00000000-0000-4000-8000-000000000010",
       replyToMessageId: null,
       scoring,
+      waveDynamics: ramaiWave,
       memorySummary: null,
       recentMessages: [],
       location: {
@@ -167,20 +267,43 @@ describe("orchestrator/scene-generator", () => {
 
     assert.match(prompt.userPrompt, /DILARANG KERAS/);
     assert.match(prompt.userPrompt, /maps_search_query/);
+    assert.match(prompt.userPrompt, /wave_mode: ramai/);
+    assert.match(prompt.systemInstruction, /ANTI-TEMPLATE STRUKTUR/);
 
-    const scene = await generator.generateScene(prompt);
+    const scene = await generator.generateScene(prompt, {
+      maxSpeakTurns: ramaiWave.targetSpeakCount,
+      maxReactTurns: ramaiWave.maxReactCount,
+    });
     assert.equal(callCount, 1);
 
     const speakTurns = scene.turns.filter((t) => t.action === "SPEAK");
     const reactTurns = scene.turns.filter((t) => t.action === "REACT");
     assert.equal(speakTurns.length, MAX_SPEAK_TURNS_PER_WAVE);
     assert.equal(reactTurns.length, 1);
-    assert.ok(scene.silent_members.includes("ai_raka"));
 
-    const enforced = enforceSceneConstraints(rawLlmPayload);
+    // Strictly trims down to targetSpeakCount when wave is smaller (e.g. normal=2 or sepi=1)
+    const enforcedNormal = enforceSceneConstraints(rawLlmPayload, {
+      maxSpeakTurns: 2,
+      maxReactTurns: 1,
+    });
     assert.equal(
-      enforced.turns.filter((t) => t.action === "SPEAK").length,
-      MAX_SPEAK_TURNS_PER_WAVE,
+      enforcedNormal.turns.filter((t) => t.action === "SPEAK").length,
+      2,
+    );
+    assert.ok(enforcedNormal.silent_members.includes("ai_sari"));
+    assert.ok(enforcedNormal.silent_members.includes("ai_raka"));
+
+    const enforcedSepi = enforceSceneConstraints(rawLlmPayload, {
+      maxSpeakTurns: 1,
+      maxReactTurns: 1,
+    });
+    assert.equal(
+      enforcedSepi.turns.filter((t) => t.action === "SPEAK").length,
+      1,
+    );
+    assert.equal(
+      enforcedSepi.turns.filter((t) => t.action === "REACT").length,
+      1,
     );
   });
 });

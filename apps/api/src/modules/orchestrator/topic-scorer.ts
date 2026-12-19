@@ -6,8 +6,22 @@ export type TopicCategory = keyof TopicAffinity;
 
 export const DIRECT_TARGET_BONUS = 0.5;
 export const SCORE_JITTER_AMPLITUDE = 0.12;
+export const RECENCY_COOLDOWN_PENALTY = 0.14;
+export const RECENCY_LOOKBACK_TURNS = 2;
+export const MAX_COOLDOWN_TURNS = 2;
+export const WAVE_SEPI_THRESHOLD = 0.18;
+export const WAVE_NORMAL_THRESHOLD = 0.75;
 export const PERSONA_ACTIVITY_BOOST: Readonly<Partial<Record<PersonaId, number>>> = {
   ai_doni: 0.05,
+};
+
+export type WaveMode = "sepi" | "normal" | "ramai";
+
+export type WaveDynamics = {
+  waveMode: WaveMode;
+  targetSpeakCount: number;
+  maxReactCount: number;
+  isDirectTargetOverride: boolean;
 };
 
 const CAREER_FINANCE_PATTERNS: readonly RegExp[] = [
@@ -31,6 +45,7 @@ export type CandidateScore = {
   affinity: number;
   jitter: number;
   direct_bonus: number;
+  cooldown_penalty: number;
   mentioned: boolean;
   replied_to: boolean;
   score: number;
@@ -41,10 +56,23 @@ export type TopicScoringResult = {
   candidates: CandidateScore[];
 };
 
+export type RecentSpeakerHistoryMessage = {
+  sender_type: "user" | "ai" | "system";
+  sender_id: string;
+};
+
 export type ScoreCandidatesInput = {
   text: string;
   replyToSenderId?: string | null;
+  recentSpeakers?: readonly string[] | Readonly<Partial<Record<string, number>>>;
   personas?: readonly PersonaProfile[];
+  randomFn?: () => number;
+};
+
+export type RollWaveDynamicsInput = {
+  topic?: TopicCategory;
+  directTargetCount?: number;
+  candidates?: readonly Pick<CandidateScore, "mentioned" | "replied_to">[];
   randomFn?: () => number;
 };
 
@@ -90,22 +118,158 @@ export function isPersonaMentioned(
   return pattern.test(text);
 }
 
+function clampUnit(value: number): number {
+  return Math.min(1, Math.max(0, value));
+}
+
+export function extractRecentSpeakerCounts(
+  messages: readonly RecentSpeakerHistoryMessage[],
+  lookbackTurns: number = RECENCY_LOOKBACK_TURNS,
+): Partial<Record<PersonaId, number>> {
+  const safeLookback = Math.max(0, lookbackTurns);
+  const counts: Record<string, number> = {};
+  if (safeLookback === 0 || messages.length === 0) {
+    return counts;
+  }
+
+  let wavesSeen = 0;
+  let currentWaveSpeakers = new Set<string>();
+
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i];
+    if (!msg) continue;
+
+    if (msg.sender_type === "ai") {
+      currentWaveSpeakers.add(msg.sender_id);
+    } else if (msg.sender_type === "user" && currentWaveSpeakers.size > 0) {
+      for (const speakerId of currentWaveSpeakers) {
+        counts[speakerId] = (counts[speakerId] ?? 0) + 1;
+      }
+      currentWaveSpeakers = new Set<string>();
+      wavesSeen += 1;
+      if (wavesSeen >= safeLookback) {
+        break;
+      }
+    }
+  }
+
+  if (wavesSeen < safeLookback && currentWaveSpeakers.size > 0) {
+    for (const speakerId of currentWaveSpeakers) {
+      counts[speakerId] = (counts[speakerId] ?? 0) + 1;
+    }
+  }
+
+  return counts;
+}
+
+function normalizeRecentSpeakerCounts(
+  recentSpeakers: ScoreCandidatesInput["recentSpeakers"],
+): Map<string, number> {
+  const map = new Map<string, number>();
+  if (!recentSpeakers) {
+    return map;
+  }
+
+  if (Array.isArray(recentSpeakers)) {
+    for (const speakerId of recentSpeakers) {
+      map.set(speakerId, (map.get(speakerId) ?? 0) + 1);
+    }
+    return map;
+  }
+
+  for (const [speakerId, count] of Object.entries(recentSpeakers)) {
+    if (typeof count === "number" && count > 0) {
+      map.set(speakerId, count);
+    }
+  }
+  return map;
+}
+
+export function rollWaveDynamics(
+  input: RollWaveDynamicsInput = {},
+): WaveDynamics {
+  const randomFn = input.randomFn ?? Math.random;
+  const modeRoll = clampUnit(randomFn());
+  const countRoll = clampUnit(randomFn());
+
+  let waveMode: WaveMode;
+  let targetSpeakCount: number;
+  let maxReactCount: number;
+
+  if (modeRoll < WAVE_SEPI_THRESHOLD) {
+    waveMode = "sepi";
+    targetSpeakCount = 1;
+    maxReactCount = 1;
+  } else if (modeRoll < WAVE_NORMAL_THRESHOLD) {
+    waveMode = "normal";
+    targetSpeakCount = countRoll < 0.5 ? 2 : 3;
+    maxReactCount = 2;
+  } else {
+    waveMode = "ramai";
+    const isBanterTopic =
+      input.topic === "receh_santai" || input.topic === "kuliner_lokal";
+    targetSpeakCount = isBanterTopic
+      ? countRoll < 0.5
+        ? 4
+        : 3
+      : countRoll < 0.15
+        ? 4
+        : 3;
+    maxReactCount = targetSpeakCount >= 4 ? 1 : 2;
+  }
+
+  const inferredTargets = input.candidates
+    ? input.candidates.filter((c) => c.mentioned || c.replied_to).length
+    : 0;
+  const directTargetCount = input.directTargetCount ?? inferredTargets;
+  const isDirectTargetOverride = directTargetCount > 0;
+
+  if (directTargetCount >= 2) {
+    targetSpeakCount = Math.max(
+      targetSpeakCount,
+      Math.min(directTargetCount, 4),
+    );
+    if (waveMode === "sepi") {
+      waveMode = "normal";
+      maxReactCount = 2;
+    }
+  }
+
+  return {
+    waveMode,
+    targetSpeakCount,
+    maxReactCount,
+    isDirectTargetOverride,
+  };
+}
+
 export function scoreCandidates(
   input: ScoreCandidatesInput,
 ): TopicScoringResult {
   const personas = input.personas ?? PERSONAS;
   const randomFn = input.randomFn ?? Math.random;
   const topic = classifyTopic(input.text);
+  const recentCounts = normalizeRecentSpeakerCounts(input.recentSpeakers);
 
   const candidates: CandidateScore[] = personas.map((persona) => {
     const affinity = persona.core.topic_affinity[topic];
     const activityBoost = PERSONA_ACTIVITY_BOOST[persona.id] ?? 0;
-    const unit = Math.min(1, Math.max(0, randomFn()));
+    const unit = clampUnit(randomFn());
     const jitter = (unit * 2 - 1) * SCORE_JITTER_AMPLITUDE;
     const mentioned = isPersonaMentioned(input.text, persona);
     const repliedTo = input.replyToSenderId === persona.id;
     const directBonus = mentioned || repliedTo ? DIRECT_TARGET_BONUS : 0;
-    const score = Number((affinity + activityBoost + jitter + directBonus).toFixed(4));
+    const recentTurnCount = Math.min(
+      MAX_COOLDOWN_TURNS,
+      recentCounts.get(persona.id) ?? 0,
+    );
+    const cooldownPenalty =
+      directBonus > 0
+        ? 0
+        : Number((recentTurnCount * RECENCY_COOLDOWN_PENALTY).toFixed(4));
+    const score = Number(
+      (affinity + activityBoost + jitter + directBonus - cooldownPenalty).toFixed(4),
+    );
 
     return {
       persona,
@@ -113,6 +277,7 @@ export function scoreCandidates(
       affinity,
       jitter: Number(jitter.toFixed(4)),
       direct_bonus: directBonus,
+      cooldown_penalty: cooldownPenalty,
       mentioned,
       replied_to: repliedTo,
       score,
