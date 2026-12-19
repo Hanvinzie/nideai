@@ -8,6 +8,7 @@ import {
   type SceneTurn,
   type WsServerEvent,
 } from "@app/shared-contracts";
+import { env } from "../../config/env.js";
 import { getPersonaById } from "../../config/personas.js";
 import { prisma } from "../../lib/prisma.js";
 import { redis } from "../../lib/redis.js";
@@ -42,7 +43,11 @@ import {
 
 export const ROOM_TURN_TTL_SEC = 300;
 export const MIN_TYPING_DELAY_MS = 700;
-export const MAX_TYPING_DELAY_MS = 2600;
+export const MAX_TYPING_DELAY_MS = 2200;
+export const MIN_INTER_BUBBLE_PAUSE_MS = 250;
+export const MAX_INTER_BUBBLE_PAUSE_MS = 400;
+export const MIN_INTER_AI_PAUSE_MS = 350;
+export const MAX_INTER_AI_PAUSE_MS = 650;
 const SESSION_PLACE_KEYS: readonly ReferencedPlaceId[] = [
   "p1",
   "p2",
@@ -59,6 +64,30 @@ export function clampTypingDelayMs(length: number, cps: number): number {
   const safeCps = Math.max(1, cps);
   const raw = Math.round((length / safeCps) * 1000);
   return Math.min(MAX_TYPING_DELAY_MS, Math.max(MIN_TYPING_DELAY_MS, raw));
+}
+
+export function computeTypingDelayMs(
+  length: number,
+  cps: number,
+  randomFn: () => number = Math.random,
+): number {
+  const base = clampTypingDelayMs(length, cps);
+  const unit = Math.min(1, Math.max(0, randomFn()));
+  // +/- 12% jitter to keep typing cadence natural without exceeding bounds
+  const jitterFactor = 1 + (unit * 2 - 1) * 0.12;
+  return Math.min(
+    MAX_TYPING_DELAY_MS,
+    Math.max(MIN_TYPING_DELAY_MS, Math.round(base * jitterFactor)),
+  );
+}
+
+function randomInRange(
+  min: number,
+  max: number,
+  randomFn: () => number,
+): number {
+  const unit = Math.min(1, Math.max(0, randomFn()));
+  return Math.round(min + unit * (max - min));
 }
 
 export type PlaceCardResolverDeps = {
@@ -195,6 +224,17 @@ async function appendReactionToMessage(
   });
 }
 
+export type PersistedBubbleInput = {
+  id: string;
+  roomId: string;
+  senderId: PersonaId;
+  replyToMessageId: string | null;
+  text: string;
+  placeCard: PlaceCard | null;
+  createdAt: Date;
+  isFirstBubbleOfTurn: boolean;
+};
+
 export type TurnWaveInput = {
   roomId: string;
   waveId: string;
@@ -203,17 +243,63 @@ export type TurnWaveInput = {
   scene: SceneOutput;
   emit: (event: WsServerEvent) => void;
   sleepFn?: (ms: number) => Promise<void>;
+  isWaveActiveFn?: (roomId: string, waveId: string) => Promise<boolean>;
+  persistBubbleFn?: (data: PersistedBubbleInput) => Promise<void>;
+  resolvePlaceCardFn?: (
+    roomId: string,
+    turn: Pick<
+      SceneTurn,
+      "attach_place_card" | "referenced_place_id" | "maps_search_query"
+    >,
+    areaHint?: string | null,
+  ) => Promise<PlaceCard | null>;
+  randomFn?: () => number;
   emitCancelOnAbort?: boolean;
 };
+
+async function defaultPersistBubble(data: PersistedBubbleInput): Promise<void> {
+  const metadata: Record<string, unknown> | undefined = data.placeCard
+    ? { place_card: data.placeCard }
+    : undefined;
+
+  await prisma.message.create({
+    data: {
+      id: data.id,
+      roomId: data.roomId,
+      senderType: "ai",
+      senderId: data.senderId,
+      replyToMessageId: data.replyToMessageId,
+      modality: "chat",
+      displayBubbles: [data.text] as Prisma.InputJsonValue,
+      canonicalText: data.text,
+      reactions: [] as Prisma.InputJsonValue,
+      ...(metadata ? { metadata: metadata as Prisma.InputJsonValue } : {}),
+      createdAt: data.createdAt,
+    },
+  });
+
+  await prisma.room.update({
+    where: { id: data.roomId },
+    data: { lastMessageAt: data.createdAt },
+  });
+}
 
 export async function executeTurnWave(
   input: TurnWaveInput,
 ): Promise<{ cancelled: boolean }> {
   const sleepFn = input.sleepFn ?? sleep;
+  const checkActive = input.isWaveActiveFn ?? isWaveActive;
+  const persistBubble = input.persistBubbleFn ?? defaultPersistBubble;
+  const resolvePlaceCard = input.resolvePlaceCardFn ?? resolveTurnPlaceCard;
+  const randomFn = input.randomFn ?? Math.random;
   const emittedBySpeaker = new Map<PersonaId, string>();
+  const turns = input.scene.turns;
 
-  for (const turn of input.scene.turns) {
-    if (!(await isWaveActive(input.roomId, input.waveId))) {
+  for (let turnIndex = 0; turnIndex < turns.length; turnIndex += 1) {
+    const turn = turns[turnIndex];
+    if (!turn) continue;
+
+    if (!(await checkActive(input.roomId, input.waveId))) {
       if (input.emitCancelOnAbort) {
         input.emit({
           type: "turn.cancelled",
@@ -224,10 +310,10 @@ export async function executeTurnWave(
     }
 
     if (turn.action === "REACT") {
-      const reactDelayMs = 600 + Math.floor(Math.random() * 600);
+      const reactDelayMs = randomInRange(600, 1200, randomFn);
       await sleepFn(reactDelayMs);
 
-      if (!(await isWaveActive(input.roomId, input.waveId))) {
+      if (!(await checkActive(input.roomId, input.waveId))) {
         if (input.emitCancelOnAbort) {
           input.emit({
             type: "turn.cancelled",
@@ -267,7 +353,7 @@ export async function executeTurnWave(
     const persona = getPersonaById(turn.speaker_id);
     await sleepFn(persona.chat_style.read_delay_ms);
 
-    if (!(await isWaveActive(input.roomId, input.waveId))) {
+    if (!(await checkActive(input.roomId, input.waveId))) {
       if (input.emitCancelOnAbort) {
         input.emit({
           type: "turn.cancelled",
@@ -286,14 +372,11 @@ export async function executeTurnWave(
       },
     });
 
-    const aiMessageId = randomUUID();
-    const messageCreatedAt = new Date();
-    const replyToMessageId = resolveReplyTargetMessageId(
+    const baseReplyToMessageId = resolveReplyTargetMessageId(
       turn.reply_to_ref,
       input.userMessageId,
       emittedBySpeaker,
     );
-    const emittedBubbles: string[] = [];
 
     for (let bubbleIndex = 0; bubbleIndex < bubbles.length; bubbleIndex += 1) {
       const text = bubbles[bubbleIndex];
@@ -301,13 +384,15 @@ export async function executeTurnWave(
         continue;
       }
 
-      const typingDelayMs = clampTypingDelayMs(
+      const typingDelayMs = computeTypingDelayMs(
         text.length,
         persona.chat_style.typing_speed_cps,
+        randomFn,
       );
       await sleepFn(typingDelayMs);
 
-      if (!(await isWaveActive(input.roomId, input.waveId))) {
+      // Re-check barge-in / wave cancellation before persisting and sending every bubble
+      if (!(await checkActive(input.roomId, input.waveId))) {
         input.emit({
           type: "ai.typing",
           payload: {
@@ -325,58 +410,42 @@ export async function executeTurnWave(
         return { cancelled: true };
       }
 
-      const isLastBubble = bubbleIndex === bubbles.length - 1;
-      const placeCard = isLastBubble
-        ? await resolveTurnPlaceCard(
+      const isFirstBubbleOfTurn = bubbleIndex === 0;
+      const isLastBubbleOfTurn = bubbleIndex === bubbles.length - 1;
+      const bubbleMessageId = randomUUID();
+      const messageCreatedAt = new Date();
+      // Attach quote reply only to the first bubble so follow-up bubbles stay clean
+      const replyToMessageId = isFirstBubbleOfTurn ? baseReplyToMessageId : null;
+      const placeCard = isLastBubbleOfTurn
+        ? await resolvePlaceCard(
             input.roomId,
             turn,
             input.userAreaHint ?? undefined,
           )
         : null;
 
-      emittedBubbles.push(text);
-      const metadata: Record<string, unknown> | undefined = placeCard
-        ? { place_card: placeCard }
-        : undefined;
-
-      await prisma.message.upsert({
-        where: { id: aiMessageId },
-        update: {
-          displayBubbles: emittedBubbles as Prisma.InputJsonValue,
-          canonicalText: emittedBubbles.join(" "),
-          ...(metadata ? { metadata: metadata as Prisma.InputJsonValue } : {}),
-        },
-        create: {
-          id: aiMessageId,
-          roomId: input.roomId,
-          senderType: "ai",
-          senderId: turn.speaker_id,
-          replyToMessageId,
-          modality: "chat",
-          displayBubbles: emittedBubbles as Prisma.InputJsonValue,
-          canonicalText: emittedBubbles.join(" "),
-          reactions: [] as Prisma.InputJsonValue,
-          ...(metadata ? { metadata: metadata as Prisma.InputJsonValue } : {}),
-          createdAt: messageCreatedAt,
-        },
+      await persistBubble({
+        id: bubbleMessageId,
+        roomId: input.roomId,
+        senderId: turn.speaker_id,
+        replyToMessageId,
+        text,
+        placeCard,
+        createdAt: messageCreatedAt,
+        isFirstBubbleOfTurn,
       });
 
-      if (bubbleIndex === 0) {
-        await prisma.room.update({
-          where: { id: input.roomId },
-          data: { lastMessageAt: messageCreatedAt },
-        });
+      if (isFirstBubbleOfTurn) {
+        emittedBySpeaker.set(turn.speaker_id, bubbleMessageId);
       }
-
-      emittedBySpeaker.set(turn.speaker_id, aiMessageId);
 
       input.emit({
         type: "message.bubble",
         payload: {
           wave_id: input.waveId,
-          message_id: aiMessageId,
-          bubble_index: bubbleIndex,
-          is_last_bubble: isLastBubble,
+          message_id: bubbleMessageId,
+          bubble_index: 0,
+          is_last_bubble: true,
           speaker_id: turn.speaker_id,
           reply_to_message_id: replyToMessageId,
           text,
@@ -384,6 +453,15 @@ export async function executeTurnWave(
           created_at: messageCreatedAt.toISOString(),
         },
       });
+
+      if (!isLastBubbleOfTurn) {
+        const interBubblePauseMs = randomInRange(
+          MIN_INTER_BUBBLE_PAUSE_MS,
+          MAX_INTER_BUBBLE_PAUSE_MS,
+          randomFn,
+        );
+        await sleepFn(interBubblePauseMs);
+      }
     }
 
     input.emit({
@@ -394,6 +472,15 @@ export async function executeTurnWave(
         is_typing: false,
       },
     });
+
+    if (turnIndex < turns.length - 1) {
+      const interAiPauseMs = randomInRange(
+        MIN_INTER_AI_PAUSE_MS,
+        MAX_INTER_AI_PAUSE_MS,
+        randomFn,
+      );
+      await sleepFn(interAiPauseMs);
+    }
   }
 
   return { cancelled: false };
@@ -448,7 +535,7 @@ export async function processUserChatTurn(
             id: { not: input.userMessageId },
           },
           orderBy: { createdAt: "desc" },
-          take: 15,
+          take: env.CONTEXT_MESSAGE_LIMIT * 3,
           select: {
             id: true,
             senderType: true,

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { PlaceCard, SceneOutput } from "@app/shared-contracts";
+import type { PlaceCard, SceneOutput, WsServerEvent } from "@app/shared-contracts";
 
 // Populate minimal valid env before importing modules that parse env at load time
 process.env.APP_ENV = "development";
@@ -21,6 +21,14 @@ const {
   extractRecentSpeakerCounts,
   rollWaveDynamics,
 } = await import("./topic-scorer.js");
+const { groupConsecutiveMessages } = await import("./prompt-builder.js");
+const {
+  MAX_INTER_BUBBLE_PAUSE_MS,
+  MAX_TYPING_DELAY_MS,
+  MIN_INTER_BUBBLE_PAUSE_MS,
+  MIN_TYPING_DELAY_MS,
+  executeTurnWave,
+} = await import("./turn-runner.js");
 const {
   DIRECT_TARGET_BONUS,
   MAX_SPEAK_TURNS_PER_WAVE,
@@ -434,5 +442,228 @@ describe("orchestrator/turn-runner place_card resolution", () => {
     );
 
     assert.equal(resolved, null);
+  });
+});
+
+describe("orchestrator/turn-runner sequential multi-bubble delivery", () => {
+  it("emits 3 separate messages sequentially with delays, quote only on first, placeCard only on last", async () => {
+    const events: WsServerEvent[] = [];
+    const sleeps: number[] = [];
+    const persistedIds: string[] = [];
+    const persistedReplies: Array<string | null> = [];
+    const samplePlaceCard: PlaceCard = {
+      place_id: "p1",
+      name: "Bakmi Ayam Enak",
+      short_address: "Ciracas",
+      category: "Noodle",
+      maps_url: "https://maps.google.com/?cid=999",
+    };
+
+    const result = await executeTurnWave({
+      roomId: "room-seq",
+      waveId: "wave-seq",
+      userMessageId: "user-msg-1",
+      scene: {
+        turns: [
+          {
+            speaker_id: "ai_nadia",
+            reply_to_ref: "user_latest",
+            action: "SPEAK",
+            bubbles: [
+              "seriusan baru kejadian?",
+              "tapi jujur gw ga kaget sih",
+              "coba cek tempat makan deket sini",
+            ],
+            attach_place_card: true,
+            referenced_place_id: "p1",
+          },
+        ],
+        silent_members: ["ai_raka", "ai_sari", "ai_bima", "ai_doni"],
+      },
+      emit: (ev) => events.push(ev),
+      sleepFn: async (ms) => {
+        sleeps.push(ms);
+      },
+      isWaveActiveFn: async () => true,
+      persistBubbleFn: async (data) => {
+        persistedIds.push(data.id);
+        persistedReplies.push(data.replyToMessageId);
+      },
+      resolvePlaceCardFn: async () => samplePlaceCard,
+      randomFn: () => 0.5,
+    });
+
+    assert.equal(result.cancelled, false);
+    assert.equal(persistedIds.length, 3);
+    assert.equal(new Set(persistedIds).size, 3);
+    assert.deepEqual(persistedReplies, ["user-msg-1", null, null]);
+
+    const bubbleEvents = events.filter((e) => e.type === "message.bubble");
+    assert.equal(bubbleEvents.length, 3);
+    assert.equal(bubbleEvents[0]?.payload.bubble_index, 0);
+    assert.equal(bubbleEvents[0]?.payload.is_last_bubble, true);
+    assert.equal(bubbleEvents[0]?.payload.reply_to_message_id, "user-msg-1");
+    assert.equal(bubbleEvents[0]?.payload.place_card, null);
+    assert.equal(bubbleEvents[1]?.payload.reply_to_message_id, null);
+    assert.equal(bubbleEvents[1]?.payload.place_card, null);
+    assert.equal(bubbleEvents[2]?.payload.reply_to_message_id, null);
+    assert.deepEqual(bubbleEvents[2]?.payload.place_card, samplePlaceCard);
+
+    // typing starts once before first bubble and stops once after last bubble
+    const firstEvent = events[0];
+    const lastEvent = events[events.length - 1];
+    assert.ok(firstEvent && firstEvent.type === "ai.typing");
+    assert.equal(firstEvent.payload.is_typing, true);
+    assert.ok(lastEvent && lastEvent.type === "ai.typing");
+    assert.equal(lastEvent.payload.is_typing, false);
+
+    // read_delay, typing1, pause1, typing2, pause2, typing3
+    assert.equal(sleeps.length, 6);
+    assert.ok(sleeps[1]! >= MIN_TYPING_DELAY_MS && sleeps[1]! <= MAX_TYPING_DELAY_MS);
+    assert.ok(
+      sleeps[2]! >= MIN_INTER_BUBBLE_PAUSE_MS &&
+        sleeps[2]! <= MAX_INTER_BUBBLE_PAUSE_MS,
+    );
+    assert.ok(sleeps[3]! >= MIN_TYPING_DELAY_MS && sleeps[3]! <= MAX_TYPING_DELAY_MS);
+    assert.ok(
+      sleeps[4]! >= MIN_INTER_BUBBLE_PAUSE_MS &&
+        sleeps[4]! <= MAX_INTER_BUBBLE_PAUSE_MS,
+    );
+    assert.ok(sleeps[5]! >= MIN_TYPING_DELAY_MS && sleeps[5]! <= MAX_TYPING_DELAY_MS);
+  });
+
+  it("stops remaining bubbles and emits typing stop on barge-in after first bubble", async () => {
+    const events: WsServerEvent[] = [];
+    let bubbleCount = 0;
+    let active = true;
+
+    const result = await executeTurnWave({
+      roomId: "room-barge",
+      waveId: "wave-barge",
+      userMessageId: "user-msg-2",
+      scene: {
+        turns: [
+          {
+            speaker_id: "ai_doni",
+            reply_to_ref: "user_latest",
+            action: "SPEAK",
+            bubbles: ["bubble satu", "bubble dua", "bubble tiga"],
+            attach_place_card: false,
+          },
+        ],
+        silent_members: ["ai_raka", "ai_sari", "ai_bima", "ai_nadia"],
+      },
+      emit: (ev) => events.push(ev),
+      sleepFn: async () => undefined,
+      isWaveActiveFn: async () => active,
+      persistBubbleFn: async () => {
+        bubbleCount += 1;
+        // Simulate user barge-in immediately after bubble 1 is persisted
+        if (bubbleCount === 1) {
+          active = false;
+        }
+      },
+      resolvePlaceCardFn: async () => null,
+      emitCancelOnAbort: true,
+    });
+
+    assert.equal(result.cancelled, true);
+    assert.equal(bubbleCount, 1);
+    const bubbleEvents = events.filter((e) => e.type === "message.bubble");
+    assert.equal(bubbleEvents.length, 1);
+    assert.equal(bubbleEvents[0]?.payload.text, "bubble satu");
+
+    const stopTyping = events.find(
+      (e) => e.type === "ai.typing" && e.payload.is_typing === false,
+    );
+    assert.ok(stopTyping);
+    assert.ok(events.some((e) => e.type === "turn.cancelled"));
+  });
+});
+
+describe("orchestrator/prompt-builder context grouping", () => {
+  it("groups consecutive bubbles from same sender within 2 minutes so CONTEXT_MESSAGE_LIMIT counts turns", () => {
+    const base = Date.parse("2026-12-20T01:00:00Z");
+    const messages = [
+      {
+        id: "11111111-1111-4111-8111-111111111111",
+        sender_type: "user" as const,
+        sender_id: "user-1",
+        canonical_text: "hai semua",
+        reply_to_message_id: null,
+        created_at: new Date(base),
+      },
+      {
+        id: "22222222-2222-4222-8222-222222222222",
+        sender_type: "ai" as const,
+        sender_id: "ai_nadia",
+        canonical_text: "halo",
+        reply_to_message_id: "11111111-1111-4111-8111-111111111111",
+        created_at: new Date(base + 5_000),
+      },
+      {
+        id: "33333333-3333-4333-8333-333333333333",
+        sender_type: "ai" as const,
+        sender_id: "ai_nadia",
+        canonical_text: "baru muncul nih",
+        reply_to_message_id: null,
+        created_at: new Date(base + 7_000),
+      },
+      {
+        id: "44444444-4444-4444-8444-444444444444",
+        sender_type: "ai" as const,
+        sender_id: "ai_nadia",
+        canonical_text: "tadi ketiduran dikit",
+        reply_to_message_id: null,
+        created_at: new Date(base + 9_000),
+      },
+      {
+        id: "55555555-5555-4555-8555-555555555555",
+        sender_type: "ai" as const,
+        sender_id: "ai_doni",
+        canonical_text: "udah biasa",
+        reply_to_message_id: null,
+        created_at: new Date(base + 15_000),
+      },
+      // Same sender (ai_doni) but > 2 minutes later -> separate turn
+      {
+        id: "66666666-6666-4666-8666-666666666666",
+        sender_type: "ai" as const,
+        sender_id: "ai_doni",
+        canonical_text: "btw jadi ngobrol ga",
+        reply_to_message_id: null,
+        created_at: new Date(base + 15_000 + 180_000),
+      },
+    ];
+
+    const grouped = groupConsecutiveMessages(messages);
+    assert.equal(grouped.length, 4);
+    assert.equal(grouped[1]?.canonical_text, "halo baru muncul nih tadi ketiduran dikit");
+    assert.equal(grouped[1]?.reply_to_message_id, "11111111-1111-4111-8111-111111111111");
+    assert.equal(grouped[2]?.canonical_text, "udah biasa");
+    assert.equal(grouped[3]?.canonical_text, "btw jadi ngobrol ga");
+
+    const scoring = scoreCandidates({ text: "iya nih", randomFn: () => 0.5 });
+    const prompt = buildScenePrompt({
+      userText: "iya nih",
+      userDisplayName: "Tester",
+      latestUserMessageId: "00000000-0000-4000-8000-000000000099",
+      replyToMessageId: null,
+      scoring,
+      memorySummary: null,
+      recentMessages: messages,
+      location: {
+        is_location_topic: false,
+        is_map_confirm: false,
+        user_has_location: false,
+        places_available: false,
+        places: [],
+      },
+      contextMessageLimit: 3,
+    });
+
+    assert.match(prompt.userPrompt, /=== 3 PESAN TERAKHIR ===/);
+    assert.match(prompt.userPrompt, /halo baru muncul nih tadi ketiduran dikit/);
+    assert.match(prompt.userPrompt, /btw jadi ngobrol ga/);
   });
 });

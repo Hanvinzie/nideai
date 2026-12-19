@@ -128,6 +128,51 @@ function formatWaveDynamicsSection(waveDynamics?: WaveDynamics): string {
   ].join("\n");
 }
 
+export const CONTEXT_GROUP_WINDOW_MS = 2 * 60 * 1000; // 2 minutes
+
+/**
+ * Merges consecutive messages from the same sender within a short time window
+ * into a single logical context entry without mutating the original array/objects.
+ */
+export function groupConsecutiveMessages(
+  messages: readonly PromptHistoryMessage[],
+  windowMs: number = CONTEXT_GROUP_WINDOW_MS,
+): PromptHistoryMessage[] {
+  if (messages.length <= 1) {
+    return messages.map((m) => ({ ...m }));
+  }
+
+  const grouped: PromptHistoryMessage[] = [];
+  let lastTimestampMs = NaN;
+
+  for (const msg of messages) {
+    const currMs = msg.created_at.getTime();
+    const prev = grouped[grouped.length - 1];
+
+    const canMerge =
+      prev !== undefined &&
+      msg.sender_type === "ai" &&
+      prev.sender_type === "ai" &&
+      prev.sender_id === msg.sender_id &&
+      Number.isFinite(currMs) &&
+      Number.isFinite(lastTimestampMs) &&
+      currMs - lastTimestampMs >= 0 &&
+      currMs - lastTimestampMs < windowMs;
+
+    if (canMerge && prev) {
+      prev.canonical_text = `${prev.canonical_text} ${msg.canonical_text}`.trim();
+      prev.reply_to_message_id = prev.reply_to_message_id ?? msg.reply_to_message_id;
+      prev.place_name = prev.place_name ?? msg.place_name ?? null;
+      lastTimestampMs = currMs;
+    } else {
+      grouped.push({ ...msg });
+      lastTimestampMs = currMs;
+    }
+  }
+
+  return grouped;
+}
+
 function formatRecentAiAntiRepeatCue(
   messages: readonly PromptHistoryMessage[],
   personas: readonly PersonaProfile[],
@@ -352,8 +397,9 @@ export function buildScenePrompt(
   const maxCharsPerMsg =
     input.contextMaxCharsPerMsg ?? env.CONTEXT_MAX_CHARS_PER_MSG;
 
+  const groupedMessages = groupConsecutiveMessages(input.recentMessages);
   const antiRepeatCue = formatRecentAiAntiRepeatCue(
-    input.recentMessages,
+    groupedMessages,
     personas,
   );
   const realtimeSection = formatRealtimeContextSection(
@@ -366,7 +412,7 @@ export function buildScenePrompt(
     formatMemorySection(input.memorySummary),
     "",
     formatHistorySection(
-      input.recentMessages,
+      groupedMessages,
       input.userDisplayName,
       personas,
       contextLimit,
