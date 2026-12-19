@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { OpenAPIHono, createRoute } from "@hono/zod-openapi";
+import { createNodeWebSocket, type NodeWebSocket } from "@hono/node-ws";
 import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
@@ -16,10 +17,15 @@ import type { AuthContext } from "./middleware/auth.js";
 import { createAuthRouter } from "./modules/auth/index.js";
 import { createPlacesRouter } from "./modules/places/index.js";
 import { createRoomsRouter } from "./modules/rooms/index.js";
+import {
+  registerWsGateway,
+  type WsSessionContext,
+} from "./modules/ws/index.js";
 
 export type AppVariables = {
   requestId: string;
   auth?: AuthContext | null;
+  wsSession?: WsSessionContext;
 };
 
 export type AppEnv = {
@@ -102,7 +108,10 @@ const healthRoute = createRoute({
   },
 });
 
-export function createApp(): OpenAPIHono<AppEnv> {
+export function createAppWithWs(): {
+  app: OpenAPIHono<AppEnv>;
+  injectWebSocket: NodeWebSocket["injectWebSocket"];
+} {
   const defaultHook: ConstructorParameters<typeof OpenAPIHono<AppEnv>>[0] = {
     defaultHook: (result, c) => {
       if (!result.success) {
@@ -124,6 +133,7 @@ export function createApp(): OpenAPIHono<AppEnv> {
   };
 
   const app = new OpenAPIHono<AppEnv>(defaultHook);
+  const { upgradeWebSocket, injectWebSocket } = createNodeWebSocket({ app });
 
   app.use("*", async (c, next) => {
     const incomingId = c.req.header("x-request-id")?.trim();
@@ -169,6 +179,7 @@ export function createApp(): OpenAPIHono<AppEnv> {
   app.route("/", createAuthRouter(defaultHook.defaultHook));
   app.route("/", createRoomsRouter(defaultHook.defaultHook));
   app.route("/", createPlacesRouter(defaultHook.defaultHook));
+  registerWsGateway(app, upgradeWebSocket);
 
   app.doc("/openapi.json", {
     openapi: "3.1.0",
@@ -212,7 +223,13 @@ export function createApp(): OpenAPIHono<AppEnv> {
     );
   });
 
-  return app;
+  return { app, injectWebSocket };
 }
 
-export const app = createApp();
+export function createApp(): OpenAPIHono<AppEnv> {
+  return createAppWithWs().app;
+}
+
+const rootApp = createAppWithWs();
+export const app = rootApp.app;
+export const injectWebSocket = rootApp.injectWebSocket;

@@ -16,13 +16,17 @@ async function bootstrap(): Promise<void> {
   // Fail-Fast Boot Guard before loading env/app modules
   assertProductionAuthGuard(process.env.APP_ENV, process.env.AUTH_MODE);
 
-  const [{ env }, { app }, { disconnectPrisma }, { disconnectRedis }] =
-    await Promise.all([
-      import("./config/env.js"),
-      import("./app.js"),
-      import("./lib/prisma.js"),
-      import("./lib/redis.js"),
-    ]);
+  const [
+    { env },
+    { app, injectWebSocket },
+    { disconnectPrisma },
+    { disconnectRedis },
+  ] = await Promise.all([
+    import("./config/env.js"),
+    import("./app.js"),
+    import("./lib/prisma.js"),
+    import("./lib/redis.js"),
+  ]);
 
   assertProductionAuthGuard(env.APP_ENV, env.AUTH_MODE);
 
@@ -37,6 +41,7 @@ async function bootstrap(): Promise<void> {
       );
     },
   );
+  injectWebSocket(server);
 
   const shutdown = async (signal: string): Promise<void> => {
     console.log(`Received ${signal}, shutting down Nideai API...`);
