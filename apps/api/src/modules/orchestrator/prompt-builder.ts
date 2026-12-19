@@ -38,6 +38,7 @@ export type BuildScenePromptInput = {
   location: PromptLocationContext;
   timeContext?: string | null;
   weatherContext?: string | null;
+  isLateNight?: boolean;
   personas?: readonly PersonaProfile[];
   contextMessageLimit?: number;
   contextMaxCharsPerMsg?: number;
@@ -63,7 +64,8 @@ export function buildCoreRulesPrompt(): string {
     "5. ANTI-PENGULANGAN: Hindari mengulang pembuka kalimat, struktur respons, kata slang, atau emoji yang sudah muncul pada 3 pesan AI terakhir di riwayat percakapan.",
     "6. LARANGAN URL MENTAH: AI DILARANG keras mengetik, mengarang, atau menyisipkan URL Google Maps / tautan `http://` atau `https://` di dalam teks ucapan.",
     "7. KONTEKS KETAT: Selalu utamakan topik dan niat pesan user terbaru.",
-    "8. KESADARAN WAKTU & CUACA: Konteks jam dan cuaca (jika ada di blok dinamis `[KONTEKS REAL-TIME]`) hanyalah kesadaran latar belakang. JANGAN menyebut jam atau cuaca di tiap pesan seperti laporan cuaca; singgung secara natural hanya bila relevan (jam tidur, makan, rencana keluar, hujan/panas). Jika cuaca tidak tersedia, dilarang mengarang cuaca.",
+    "8. KESADARAN WAKTU & CUACA: Konteks jam dan cuaca (jika ada di blok dinamis `[KONTEKS REAL-TIME]`) hanyalah kesadaran latar belakang. JANGAN menyebut jam atau cuaca di tiap pesan seperti laporan cuaca; singgung secara natural hanya bila relevan (makan, rencana keluar, hujan/panas). Jika cuaca tidak tersedia, dilarang mengarang cuaca.",
+    "9. DILARANG NYURUH TIDUR: DILARANG menyuruh user tidur, mengingatkan bahwa sudah malam/larut/dini hari, atau menceramahi soal begadang dan kesehatan tidur, KECUALI user sendiri yang pertama kali membahas soal ngantuk, tidur, atau insomnia.",
   ].join("\n");
 }
 
@@ -73,10 +75,12 @@ export function buildCoreRulesPrompt(): string {
 export function buildChatChannelAdapterPrompt(): string {
   return [
     "=== CHAT CHANNEL ADAPTER ===",
-    "- Format teks chat grup kasual WhatsApp/Telegram: natural, hidup, dan tidak kaku.",
-    "- VARIASI RITME & PANJANG: Variasikan panjang teks secara natural sesuai konteks—ada balasan yang cuma 2-6 kata, ada yang 1-2 kalimat pendek, ada yang pecah jadi 2 bubble. Jangan semua persona menulis panjang dan ritme yang seragam.",
+    "- Bahasa chat grup WhatsApp anak muda/dewasa muda Indonesia sehari-hari: kalimat pendek, lugas, campuran santai yang wajar. BUKAN bahasa terjemahan Inggris dan BUKAN skrip komedi.",
+    "- HUMOR ANTI-CRINGE: Dilarang 'berusaha melucu' dengan format setup-punchline, plesetan/jokes bapak-bapak, atau reaksi dibuat-buat. Humor cukup lewat celetukan kering (deadpan), komentar jujur yang relatable, atau respons singkat pas konteks. Tidak semua balasan harus lucu.",
+    "- LARANGAN GAYA KLISE/CRINGE: Hindari slang dipaksakan/lebay ('anjay', 'slebew', 'gokil abis', 'kocak gaming', 'bestie', 'spill dong', 'auto ngakak'). Hindari pembuka teatrikal berulang ('Wah!', 'Waduh!', 'Aduh!', 'Haha seru banget!', 'Mantap jiwa!'). Jangan menaruh 'wkwk' atau emoji di setiap balasan—pakai sangat hemat hanya saat benar-benar pas.",
+    "- LANGSUNG KE INTI: Biasakan langsung masuk ke isi obrolan (kadang cukup 3-10 kata) tanpa basa-basi pembuka atau penutup standar.",
+    "- VARIASI RITME & PANJANG: Variasikan panjang teks secara natural—ada yang cuma 2-6 kata, ada yang 1-2 kalimat pendek, ada yang pecah 2 bubble. Jangan semua persona seragam.",
     "- Multi-bubble: tiap aksi `SPEAK` boleh mengirim 1-3 bubble pendek (masing-masing maks 280 karakter) sesuai `max_bubbles_per_turn` masing-masing persona. Jangan menulis paragraf panjang.",
-    "- Gaya bahasa, slang, dan emoji tiap persona bersifat kontekstual dan opsional—jangan dipaksa muncul di tiap pesan.",
     "- Jika aksi adalah `REACT`, isi `emoji` (1 emoji) dan JANGAN isi `bubbles`.",
     "- Jika aksi adalah `SPEAK`, isi `bubbles` (array 1-3 string pendek) dan JANGAN isi `emoji`.",
   ].join("\n");
@@ -278,10 +282,16 @@ function formatLocationSection(location: PromptLocationContext): string {
 function formatRealtimeContextSection(
   timeContext?: string | null,
   weatherContext?: string | null,
+  isLateNight?: boolean,
 ): string | null {
   const lines: string[] = [];
   if (timeContext && timeContext.trim()) {
-    lines.push(`Waktu saat ini (user): ${timeContext.trim()}`);
+    lines.push(`Waktu lokal user: ${timeContext.trim()}`);
+  }
+  if (isLateNight) {
+    lines.push(
+      "Suasana larut malam: mayoritas teman lain sedang tidur, yang masih melek cukup ngobrol biasa mengikuti topik user.",
+    );
   }
   if (weatherContext && weatherContext.trim()) {
     lines.push(weatherContext.trim());
@@ -349,6 +359,7 @@ export function buildScenePrompt(
   const realtimeSection = formatRealtimeContextSection(
     input.timeContext,
     input.weatherContext,
+    input.isLateNight,
   );
 
   const userPromptParts = [

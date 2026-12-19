@@ -4,6 +4,8 @@ import { findNearestAdm4 } from "./adm4-lookup.js";
 import {
   formatUserTimeContext,
   getDaySegment,
+  getUserTimeContext,
+  isLateNightHour,
   resolveValidTimezone,
 } from "./time-context.js";
 
@@ -62,6 +64,27 @@ describe("weather/time-context", () => {
       new Date("2026-12-20T12:30:00Z"),
     );
     assert.match(formatted, /19:30 WIB \(malam\)/);
+  });
+
+  it("detects isLateNight accurately (23:00-04:59 true, 05:00-22:59 false) and omits dramatic labels in compactFormatted", () => {
+    for (const h of [23, 0, 1, 2, 3, 4]) {
+      assert.equal(isLateNightHour(h), true, `hour ${h} should be late night`);
+    }
+    for (let h = 5; h <= 22; h += 1) {
+      assert.equal(isLateNightHour(h), false, `hour ${h} should not be late night`);
+    }
+
+    // 2026-12-19 18:47 UTC -> 2026-12-20 01:47 WIB (late night)
+    const lateCtx = getUserTimeContext("Asia/Jakarta", new Date("2026-12-19T18:47:00Z"));
+    assert.equal(lateCtx.hour, 1);
+    assert.equal(lateCtx.isLateNight, true);
+    assert.match(lateCtx.compactFormatted, /01:47 WIB/);
+    assert.doesNotMatch(lateCtx.compactFormatted, /dini hari/i);
+
+    // 2026-12-19 22:00 UTC -> 2026-12-20 05:00 WIB (not late night)
+    const morningCtx = getUserTimeContext("Asia/Jakarta", new Date("2026-12-19T22:00:00Z"));
+    assert.equal(morningCtx.hour, 5);
+    assert.equal(morningCtx.isLateNight, false);
   });
 });
 

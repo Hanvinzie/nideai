@@ -181,6 +181,62 @@ describe("orchestrator/topic-scorer", () => {
     assert.equal(mentionedBima.mentioned, true);
     assert.equal(mentionedBima.cooldown_penalty, 0);
   });
+
+  it("activates late-night mode: caps wave to 1-2 AI, prioritizes Doni, and puts Sari/Bima to sleep unless mentioned", () => {
+    // Wave dynamics strictly 1 or 2 during late night (~55% / ~45%)
+    const waveCounts = { 1: 0, 2: 0 };
+    for (let i = 0; i < 1000; i += 1) {
+      const r = i / 1000;
+      const wave = rollWaveDynamics({
+        isLateNight: true,
+        topic: "receh_santai",
+        randomFn: () => r,
+      });
+      assert.ok(
+        wave.targetSpeakCount === 1 || wave.targetSpeakCount === 2,
+        `unexpected late-night count: ${wave.targetSpeakCount}`,
+      );
+      waveCounts[wave.targetSpeakCount] += 1;
+    }
+    assert.ok(waveCounts[1] > 500 && waveCounts[1] < 600);
+    assert.ok(waveCounts[2] > 400 && waveCounts[2] < 500);
+
+    // Explicit multi-mention (3+) still overrides
+    const multiMention = rollWaveDynamics({
+      isLateNight: true,
+      directTargetCount: 3,
+      randomFn: () => 0.1,
+    });
+    assert.equal(multiMention.targetSpeakCount, 3);
+
+    // Scoring: Doni ranks #1 even with cooldown history; Sari & Bima rank bottom
+    const scored = scoreCandidates({
+      text: "lagi bosen nih ngobrol yuk",
+      recentSpeakers: { ai_doni: 2 },
+      isLateNight: true,
+      randomFn: () => 0.5,
+    });
+    assert.equal(scored.candidates[0]?.persona_id, "ai_doni");
+    const doni = scored.candidates.find((c) => c.persona_id === "ai_doni")!;
+    const sari = scored.candidates.find((c) => c.persona_id === "ai_sari")!;
+    const bima = scored.candidates.find((c) => c.persona_id === "ai_bima")!;
+    assert.equal(doni.late_night_offset, 0.45);
+    assert.ok(doni.cooldown_penalty < 2 * RECENCY_COOLDOWN_PENALTY);
+    assert.equal(sari.late_night_offset, -0.6);
+    assert.equal(bima.late_night_offset, -0.6);
+    assert.ok(sari.score < 0.2);
+    assert.ok(bima.score < 0.4);
+
+    // Direct mention wakes Sari up without sleeping penalty
+    const wakeSari = scoreCandidates({
+      text: "@sari masih bangun ga",
+      isLateNight: true,
+      randomFn: () => 0.5,
+    });
+    const wokenSari = wakeSari.candidates.find((c) => c.persona_id === "ai_sari")!;
+    assert.equal(wokenSari.late_night_offset, 0);
+    assert.equal(wokenSari.direct_bonus, DIRECT_TARGET_BONUS);
+  });
 });
 
 describe("orchestrator/scene-generator", () => {

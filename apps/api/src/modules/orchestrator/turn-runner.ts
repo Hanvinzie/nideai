@@ -25,7 +25,7 @@ import {
   getWeatherForUserLocation,
 } from "../weather/bmkg.service.js";
 import {
-  formatUserTimeContext,
+  getUserTimeContext,
   resolveValidTimezone,
 } from "../weather/time-context.js";
 import { triggerMemoryCompaction } from "./memory-compactor.js";
@@ -500,15 +500,24 @@ export async function processUserChatTurn(
         };
       });
 
+    const resolvedTimezone = resolveValidTimezone(
+      input.timezone ?? userLocation?.timezone,
+    );
+    const userTime = getUserTimeContext(resolvedTimezone);
+    const timeContext = userTime.compactFormatted;
+    const isLateNight = userTime.isLateNight;
+
     const recentSpeakers = extractRecentSpeakerCounts(recentMessages, 2);
     const scoring = scoreCandidates({
       text: input.userText,
       replyToSenderId: replyMessage?.senderId ?? null,
       recentSpeakers,
+      isLateNight,
     });
     const waveDynamics = rollWaveDynamics({
       topic: scoring.topic,
       candidates: scoring.candidates,
+      isLateNight,
     });
 
     const isLocationTopic =
@@ -518,10 +527,6 @@ export async function processUserChatTurn(
     let placesAvailable = false;
     let places: PlaceItem[] = [];
 
-    const resolvedTimezone = resolveValidTimezone(
-      input.timezone ?? userLocation?.timezone,
-    );
-    const timeContext = formatUserTimeContext(resolvedTimezone);
     const weatherPromise = userLocation
       ? getWeatherForUserLocation(userLocation.lat, userLocation.lng)
       : Promise.resolve(null);
@@ -579,6 +584,7 @@ export async function processUserChatTurn(
       },
       timeContext,
       weatherContext,
+      isLateNight,
     });
 
     const scene = await sceneGenerator.generateScene(prompt, {

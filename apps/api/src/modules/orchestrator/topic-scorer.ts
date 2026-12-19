@@ -11,8 +11,17 @@ export const RECENCY_LOOKBACK_TURNS = 2;
 export const MAX_COOLDOWN_TURNS = 2;
 export const WAVE_SEPI_THRESHOLD = 0.18;
 export const WAVE_NORMAL_THRESHOLD = 0.75;
+export const LATE_NIGHT_SEPI_THRESHOLD = 0.55;
+export const LATE_NIGHT_DONI_COOLDOWN_FACTOR = 0.25;
 export const PERSONA_ACTIVITY_BOOST: Readonly<Partial<Record<PersonaId, number>>> = {
   ai_doni: 0.05,
+};
+export const LATE_NIGHT_ACTIVITY_OFFSETS: Readonly<Partial<Record<PersonaId, number>>> = {
+  ai_doni: 0.45,
+  ai_raka: -0.1,
+  ai_nadia: -0.1,
+  ai_sari: -0.6,
+  ai_bima: -0.6,
 };
 
 export type WaveMode = "sepi" | "normal" | "ramai";
@@ -46,6 +55,7 @@ export type CandidateScore = {
   jitter: number;
   direct_bonus: number;
   cooldown_penalty: number;
+  late_night_offset: number;
   mentioned: boolean;
   replied_to: boolean;
   score: number;
@@ -65,6 +75,7 @@ export type ScoreCandidatesInput = {
   text: string;
   replyToSenderId?: string | null;
   recentSpeakers?: readonly string[] | Readonly<Partial<Record<string, number>>>;
+  isLateNight?: boolean;
   personas?: readonly PersonaProfile[];
   randomFn?: () => number;
 };
@@ -73,6 +84,7 @@ export type RollWaveDynamicsInput = {
   topic?: TopicCategory;
   directTargetCount?: number;
   candidates?: readonly Pick<CandidateScore, "mentioned" | "replied_to">[];
+  isLateNight?: boolean;
   randomFn?: () => number;
 };
 
@@ -192,9 +204,42 @@ export function rollWaveDynamics(
   const modeRoll = clampUnit(randomFn());
   const countRoll = clampUnit(randomFn());
 
+  const inferredTargets = input.candidates
+    ? input.candidates.filter((c) => c.mentioned || c.replied_to).length
+    : 0;
+  const directTargetCount = input.directTargetCount ?? inferredTargets;
+  const isDirectTargetOverride = directTargetCount > 0;
+
   let waveMode: WaveMode;
   let targetSpeakCount: number;
   let maxReactCount: number;
+
+  if (input.isLateNight) {
+    if (directTargetCount >= 3) {
+      waveMode = "ramai";
+      targetSpeakCount = Math.min(directTargetCount, 4);
+      maxReactCount = targetSpeakCount >= 4 ? 1 : 2;
+    } else if (directTargetCount === 2) {
+      waveMode = "normal";
+      targetSpeakCount = 2;
+      maxReactCount = 1;
+    } else if (modeRoll < LATE_NIGHT_SEPI_THRESHOLD) {
+      waveMode = "sepi";
+      targetSpeakCount = 1;
+      maxReactCount = 1;
+    } else {
+      waveMode = "normal";
+      targetSpeakCount = 2;
+      maxReactCount = 1;
+    }
+
+    return {
+      waveMode,
+      targetSpeakCount,
+      maxReactCount,
+      isDirectTargetOverride,
+    };
+  }
 
   if (modeRoll < WAVE_SEPI_THRESHOLD) {
     waveMode = "sepi";
@@ -217,12 +262,6 @@ export function rollWaveDynamics(
         : 3;
     maxReactCount = targetSpeakCount >= 4 ? 1 : 2;
   }
-
-  const inferredTargets = input.candidates
-    ? input.candidates.filter((c) => c.mentioned || c.replied_to).length
-    : 0;
-  const directTargetCount = input.directTargetCount ?? inferredTargets;
-  const isDirectTargetOverride = directTargetCount > 0;
 
   if (directTargetCount >= 2) {
     targetSpeakCount = Math.max(
@@ -263,12 +302,30 @@ export function scoreCandidates(
       MAX_COOLDOWN_TURNS,
       recentCounts.get(persona.id) ?? 0,
     );
+    const cooldownFactor =
+      input.isLateNight && persona.id === "ai_doni"
+        ? LATE_NIGHT_DONI_COOLDOWN_FACTOR
+        : 1;
     const cooldownPenalty =
       directBonus > 0
         ? 0
-        : Number((recentTurnCount * RECENCY_COOLDOWN_PENALTY).toFixed(4));
+        : Number(
+            (recentTurnCount * RECENCY_COOLDOWN_PENALTY * cooldownFactor).toFixed(4),
+          );
+    const rawLateNightOffset = input.isLateNight
+      ? (LATE_NIGHT_ACTIVITY_OFFSETS[persona.id] ?? 0)
+      : 0;
+    const lateNightOffset =
+      directBonus > 0 && rawLateNightOffset < 0 ? 0 : rawLateNightOffset;
     const score = Number(
-      (affinity + activityBoost + jitter + directBonus - cooldownPenalty).toFixed(4),
+      (
+        affinity +
+        activityBoost +
+        lateNightOffset +
+        jitter +
+        directBonus -
+        cooldownPenalty
+      ).toFixed(4),
     );
 
     return {
@@ -278,6 +335,7 @@ export function scoreCandidates(
       jitter: Number(jitter.toFixed(4)),
       direct_bonus: directBonus,
       cooldown_penalty: cooldownPenalty,
+      late_night_offset: lateNightOffset,
       mentioned,
       replied_to: repliedTo,
       score,
