@@ -17,6 +17,20 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
+/* Native-like mobile viewport lock (< lg) synced with visualViewport CSS vars */
+@media (max-width: 1023px) {
+  .mobile-viewport-shell {
+    position: fixed;
+    inset-inline: 0;
+    top: 0;
+    height: var(--vvh, 100dvh);
+    transform: translate3d(0, var(--vv-offset-top, 0px), 0);
+    overflow: hidden;
+    overscroll-behavior: none;
+    will-change: transform, height;
+  }
+}
+
 @keyframes bubble-in {
   0% {
     opacity: 0;

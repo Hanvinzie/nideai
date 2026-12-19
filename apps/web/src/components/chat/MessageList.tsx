@@ -38,6 +38,8 @@ type MessageListProps = {
   isLoadingHistory: boolean;
   isLoadingMore: boolean;
   hasMore: boolean;
+  isKeyboardOpen?: boolean;
+  composerFocusTick?: number;
   onLoadMore: () => Promise<void>;
   onReply: (message: ChatMessageItem) => void;
 };
@@ -57,6 +59,8 @@ export function MessageList({
   isLoadingHistory,
   isLoadingMore,
   hasMore,
+  isKeyboardOpen = false,
+  composerFocusTick = 0,
   onLoadMore,
   onReply,
 }: MessageListProps) {
@@ -248,6 +252,30 @@ export function MessageList({
     }
   }, [typingSpeakers.length, scrollToBottom]);
 
+  // Smoothly keep latest message visible above input bar when keyboard opens or textarea focuses
+  useEffect(() => {
+    if (!isKeyboardOpen && composerFocusTick === 0) {
+      return;
+    }
+    if (!isAtBottomRef.current) {
+      return;
+    }
+
+    const rafId = requestAnimationFrame(() => {
+      scrollToBottom("smooth");
+    });
+    const settleTimer = window.setTimeout(() => {
+      if (isAtBottomRef.current) {
+        scrollToBottom("smooth");
+      }
+    }, 180);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.clearTimeout(settleTimer);
+    };
+  }, [isKeyboardOpen, composerFocusTick, scrollToBottom]);
+
   useEffect(() => {
     return () => {
       if (highlightTimerRef.current) {
@@ -275,7 +303,7 @@ export function MessageList({
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className="chat-scroll w-full min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-3 py-3 sm:px-4 lg:px-6 xl:px-10"
+        className="chat-scroll w-full min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-3 py-3 sm:px-4 lg:px-6 xl:px-10"
       >
         {/* Top pagination loader */}
         {hasMore && (

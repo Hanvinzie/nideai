@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ShieldCheck, WifiOff } from "lucide-react";
+import { useMobileViewport } from "@/hooks/useMobileViewport";
 import { useAuthStore } from "@/stores/auth.store";
 import { useChatStore } from "@/stores/chat.store";
 import { ChatComposer } from "./ChatComposer";
@@ -47,6 +48,9 @@ export function ChatShell() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [geoNotice, setGeoNotice] = useState<string | null>(null);
   const [hasConnectedOnce, setHasConnectedOnce] = useState(false);
+  const [composerFocusTick, setComposerFocusTick] = useState(0);
+  const shellRef = useRef<HTMLDivElement | null>(null);
+  const { isKeyboardOpen } = useMobileViewport(shellRef);
 
   const personas = useMemo(
     () => resolvePersonaVisuals(rawPersonas),
@@ -157,8 +161,15 @@ export function ChatShell() {
   const currentUserId = user?.id ?? "";
   const currentUserName = user?.display_name ?? "Kamu";
 
+  const handleComposerFocus = useCallback(() => {
+    setComposerFocusTick((tick) => tick + 1);
+  }, []);
+
   return (
-    <div className="flex h-[100dvh] w-full max-w-[100vw] overflow-hidden overflow-x-hidden overscroll-none bg-zinc-50 text-zinc-900 lg:h-screen dark:bg-zinc-950 dark:text-zinc-100">
+    <div
+      ref={shellRef}
+      className="mobile-viewport-shell flex h-[100dvh] w-full max-w-[100vw] overflow-hidden overflow-x-hidden overscroll-none bg-zinc-50 text-zinc-900 lg:h-screen dark:bg-zinc-950 dark:text-zinc-100"
+    >
       {/* Desktop (>= lg): permanent left sidebar ala WhatsApp Web / Telegram Desktop */}
       <aside
         aria-label="Panel Info Grup"
@@ -261,6 +272,8 @@ export function ChatShell() {
           isLoadingHistory={isLoadingHistory}
           isLoadingMore={isLoadingMore}
           hasMore={hasMore}
+          isKeyboardOpen={isKeyboardOpen}
+          composerFocusTick={composerFocusTick}
           onLoadMore={loadMoreMessages}
           onReply={setReplyTarget}
         />
@@ -272,9 +285,11 @@ export function ChatShell() {
           currentUserName={currentUserName}
           locationEnabled={locationEnabled}
           isSyncingLocation={isSyncingLocation}
+          isKeyboardOpen={isKeyboardOpen}
           onSend={handleSend}
           onCancelReply={() => setReplyTarget(null)}
           onToggleLocation={handleToggleLocation}
+          onInputFocus={handleComposerFocus}
         />
       </main>
 

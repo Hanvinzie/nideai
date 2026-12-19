@@ -21,9 +21,11 @@ type ChatComposerProps = {
   currentUserName: string;
   locationEnabled: boolean;
   isSyncingLocation: boolean;
+  isKeyboardOpen?: boolean;
   onSend: (text: string) => void;
   onCancelReply: () => void;
   onToggleLocation: () => void;
+  onInputFocus?: () => void;
 };
 
 export function ChatComposer({
@@ -33,9 +35,11 @@ export function ChatComposer({
   currentUserName,
   locationEnabled,
   isSyncingLocation,
+  isKeyboardOpen = false,
   onSend,
   onCancelReply,
   onToggleLocation,
+  onInputFocus,
 }: ChatComposerProps) {
   const [draft, setDraft] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -109,7 +113,13 @@ export function ChatComposer({
   const canSend = draft.trim().length > 0 && !disabled;
 
   return (
-    <div className="w-full min-w-0 shrink-0 overflow-hidden border-t border-zinc-200 bg-white/95 px-2.5 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-md sm:px-3 lg:px-6 xl:px-10 dark:border-zinc-800 dark:bg-zinc-950/95">
+    <div
+      className={`w-full min-w-0 shrink-0 overflow-hidden border-t border-zinc-200 bg-white/95 px-2.5 pt-2 backdrop-blur-md sm:px-3 lg:px-6 xl:px-10 dark:border-zinc-800 dark:bg-zinc-950/95 ${
+        isKeyboardOpen
+          ? "pb-2"
+          : "pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+      }`}
+    >
       {/* Slide-up quote reply preview */}
       {replyTarget && (
         <div className="animate-quote-bar-in mb-2 flex w-full min-w-0 items-center justify-between gap-2 overflow-hidden rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-900">
@@ -182,10 +192,11 @@ export function ChatComposer({
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={handleKeyDown}
+            onFocus={onInputFocus}
             placeholder="Ketik pesan..."
             disabled={disabled}
             enterKeyHint="enter"
-            className="max-h-[120px] w-full min-w-0 resize-none bg-transparent text-[14.5px] leading-5 text-zinc-900 placeholder:text-zinc-500 focus:outline-none disabled:opacity-50 dark:text-zinc-100 dark:placeholder:text-zinc-500"
+            className="max-h-[120px] w-full min-w-0 resize-none bg-transparent text-base leading-5 text-zinc-900 placeholder:text-zinc-500 focus:outline-none disabled:opacity-50 lg:text-sm dark:text-zinc-100 dark:placeholder:text-zinc-500"
           />
         </div>
 
