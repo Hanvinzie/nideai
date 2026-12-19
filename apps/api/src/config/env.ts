@@ -74,7 +74,11 @@ export const EnvSchema = z.object({
 
   GEMINI_API_KEY: optionalTrimmedString,
   GEMINI_MODEL: z.string().min(1).default("gemini-2.5-flash-lite"),
-  GOOGLE_PLACES_API_KEY: optionalTrimmedString,
+  GOOGLE_PLACES_API_KEY: z
+    .string()
+    .optional()
+    .default("")
+    .transform((value) => value.trim()),
 });
 
 export type Env = z.infer<typeof EnvSchema>;

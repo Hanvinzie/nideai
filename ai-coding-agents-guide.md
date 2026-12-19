@@ -52,6 +52,7 @@ Aplikasi ini adalah grup chat 1 user + 5 AI teman dekat (MVP Web Chat-Only, arsi
   * Jangan panggil Google Places API jika pesan user tidak lolos *Location Intent Gate*.
   * Wajib sertakan header `X-Goog-FieldMask` minimal (`places.id,places.displayName,places.shortFormattedAddress,places.primaryType,places.googleMapsUri`).
   * Wajib cek Redis Geohash Cache (presisi 6 karakter, TTL 7 hari) sebelum memanggil Google Places API.
+  * `GOOGLE_PLACES_API_KEY` bersifat opsional: jika kosong, jangan panggil Google Places API dan gunakan fallback tautan pencarian Google Maps resmi (`https://www.google.com/maps/search/?api=1&query=...`).
   * LLM **dilarang** mengetik atau mengarang URL Google Maps. LLM hanya boleh mengeluarkan `referenced_place_id` / `place_id_to_attach` (misal `"p1"`). Backend yang melakukan lookup ke Redis Session Place Cache untuk menyusun objek `place_card`.
 
 ### 3.3 Kesiapan Fase 2 (Voice Group Call & Mobile)

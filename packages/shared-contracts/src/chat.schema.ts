@@ -69,6 +69,7 @@ export const SceneTurnSchema = z.object({
   emoji: z.string().max(8).optional(),
   referenced_place_id: ReferencedPlaceIdSchema.nullable().optional(),
   attach_place_card: z.boolean().default(false),
+  maps_search_query: z.string().max(60).nullable().optional(),
 });
 export type SceneTurn = z.infer<typeof SceneTurnSchema>;
 

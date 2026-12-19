@@ -101,7 +101,7 @@ FRONTEND_AUTH_CALLBACK_URL="https://app.namadomain.com/auth/callback"
 # AI & Places
 GEMINI_API_KEY=""
 GEMINI_MODEL="gemini-2.5-flash-lite"
-GOOGLE_PLACES_API_KEY=""
+GOOGLE_PLACES_API_KEY=""           # Opsional: jika kosong, fallback ke tautan pencarian Google Maps resmi
 ```
 
 ### `apps/web/.env.example`

@@ -14,6 +14,8 @@ import { pingDatabase } from "./lib/prisma.js";
 import { pingRedis } from "./lib/redis.js";
 import type { AuthContext } from "./middleware/auth.js";
 import { createAuthRouter } from "./modules/auth/index.js";
+import { createPlacesRouter } from "./modules/places/index.js";
+import { createRoomsRouter } from "./modules/rooms/index.js";
 
 export type AppVariables = {
   requestId: string;
@@ -165,6 +167,8 @@ export function createApp(): OpenAPIHono<AppEnv> {
   });
 
   app.route("/", createAuthRouter(defaultHook.defaultHook));
+  app.route("/", createRoomsRouter(defaultHook.defaultHook));
+  app.route("/", createPlacesRouter(defaultHook.defaultHook));
 
   app.doc("/openapi.json", {
     openapi: "3.1.0",
