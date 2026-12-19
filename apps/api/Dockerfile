@@ -10,6 +10,7 @@ COPY packages/shared-contracts/package.json ./packages/shared-contracts/
 COPY apps/api/package.json ./apps/api/
 RUN pnpm install --frozen-lockfile
 
+COPY tsconfig.base.json ./
 COPY packages/shared-contracts ./packages/shared-contracts
 COPY apps/api ./apps/api
 RUN pnpm --filter @app/shared-contracts build
