@@ -1,0 +1,447 @@
+"use client";
+
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { ArrowDown, Loader2 } from "lucide-react";
+import type { PersonaId } from "@app/shared-contracts";
+import type { ChatMessageItem } from "@/stores/chat.store";
+import { MessageBubble } from "./MessageBubble";
+import { formatDateLabel, type PersonaVisual } from "./persona-meta";
+
+const GROUP_THRESHOLD_MS = 2 * 60 * 1000; // 2 minutes
+const BOTTOM_THRESHOLD_PX = 120;
+
+type FlattenedBubble = {
+  key: string;
+  message: ChatMessageItem;
+  text: string;
+  bubbleIndex: number;
+  isFirstInGroup: boolean;
+  isLastInGroup: boolean;
+  isFirstBubbleOfMessage: boolean;
+  isLastBubbleOfMessage: boolean;
+  dateLabel: string | null;
+};
+
+type MessageListProps = {
+  messages: readonly ChatMessageItem[];
+  typingSpeakers: readonly PersonaId[];
+  personaMap: ReadonlyMap<string, PersonaVisual>;
+  currentUserId: string;
+  currentUserName: string;
+  isLoadingHistory: boolean;
+  isLoadingMore: boolean;
+  hasMore: boolean;
+  onLoadMore: () => Promise<void>;
+  onReply: (message: ChatMessageItem) => void;
+};
+
+function getDayKey(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso.slice(0, 10);
+  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+}
+
+export function MessageList({
+  messages,
+  typingSpeakers,
+  personaMap,
+  currentUserId,
+  currentUserName,
+  isLoadingHistory,
+  isLoadingMore,
+  hasMore,
+  onLoadMore,
+  onReply,
+}: MessageListProps) {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const isAtBottomRef = useRef(true);
+  const hasInitialScrolledRef = useRef(false);
+  const prevTailIdRef = useRef<string | null>(null);
+  const prevCountRef = useRef(0);
+  const pendingScrollAdjustRef = useRef<{ prevScrollHeight: number; prevScrollTop: number } | null>(null);
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const [showScrollButton, setShowScrollButton] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+
+  const messageById = useMemo(() => {
+    const map = new Map<string, ChatMessageItem>();
+    for (const msg of messages) {
+      map.set(msg.id, msg);
+    }
+    return map;
+  }, [messages]);
+
+  const flattened = useMemo<FlattenedBubble[]>(() => {
+    const items: FlattenedBubble[] = [];
+
+    for (let i = 0; i < messages.length; i += 1) {
+      const msg = messages[i];
+      if (!msg) continue;
+
+      const prevMsg = i > 0 ? messages[i - 1] : undefined;
+      const nextMsg = i < messages.length - 1 ? messages[i + 1] : undefined;
+
+      const currTime = new Date(msg.created_at).getTime();
+      const prevTime = prevMsg ? new Date(prevMsg.created_at).getTime() : NaN;
+      const nextTime = nextMsg ? new Date(nextMsg.created_at).getTime() : NaN;
+
+      const currDay = getDayKey(msg.created_at);
+      const prevDay = prevMsg ? getDayKey(prevMsg.created_at) : null;
+      const nextDay = nextMsg ? getDayKey(nextMsg.created_at) : null;
+
+      const showDateSeparator = currDay !== prevDay;
+
+      const groupedWithPrev = Boolean(
+        prevMsg &&
+          !showDateSeparator &&
+          prevMsg.sender_type === msg.sender_type &&
+          prevMsg.sender_id === msg.sender_id &&
+          Number.isFinite(currTime) &&
+          Number.isFinite(prevTime) &&
+          currTime - prevTime < GROUP_THRESHOLD_MS,
+      );
+
+      const groupedWithNext = Boolean(
+        nextMsg &&
+          currDay === nextDay &&
+          nextMsg.sender_type === msg.sender_type &&
+          nextMsg.sender_id === msg.sender_id &&
+          Number.isFinite(currTime) &&
+          Number.isFinite(nextTime) &&
+          nextTime - currTime < GROUP_THRESHOLD_MS,
+      );
+
+      const bubbles =
+        msg.display_bubbles.length > 0 ? msg.display_bubbles : [msg.canonical_text];
+
+      bubbles.forEach((text, bIdx) => {
+        const isFirstBubble = bIdx === 0;
+        const isLastBubble = bIdx === bubbles.length - 1;
+
+        items.push({
+          key: `${msg.id}:${bIdx}`,
+          message: msg,
+          text,
+          bubbleIndex: bIdx,
+          isFirstInGroup: isFirstBubble && !groupedWithPrev,
+          isLastInGroup: isLastBubble && !groupedWithNext,
+          isFirstBubbleOfMessage: isFirstBubble,
+          isLastBubbleOfMessage: isLastBubble,
+          dateLabel: isFirstBubble && showDateSeparator ? formatDateLabel(msg.created_at) : null,
+        });
+      });
+    }
+
+    return items;
+  }, [messages]);
+
+  const scrollToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior });
+    isAtBottomRef.current = true;
+    setShowScrollButton(false);
+    setUnreadCount(0);
+  }, []);
+
+  const triggerLoadMore = useCallback(async () => {
+    const el = scrollRef.current;
+    if (!el || !hasMore || isLoadingMore) return;
+    pendingScrollAdjustRef.current = {
+      prevScrollHeight: el.scrollHeight,
+      prevScrollTop: el.scrollTop,
+    };
+    await onLoadMore();
+  }, [hasMore, isLoadingMore, onLoadMore]);
+
+  const handleScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const atBottom = distanceFromBottom <= BOTTOM_THRESHOLD_PX;
+    isAtBottomRef.current = atBottom;
+
+    if (atBottom) {
+      setShowScrollButton(false);
+      setUnreadCount(0);
+    } else {
+      setShowScrollButton(true);
+    }
+
+    if (el.scrollTop < 64 && hasMore && !isLoadingMore && !isLoadingHistory) {
+      void triggerLoadMore();
+    }
+  }, [hasMore, isLoadingMore, isLoadingHistory, triggerLoadMore]);
+
+  // Preserve scroll position after prepending older messages
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    const pending = pendingScrollAdjustRef.current;
+    if (!el || !pending) return;
+
+    const heightDelta = el.scrollHeight - pending.prevScrollHeight;
+    if (heightDelta > 0) {
+      el.scrollTop = pending.prevScrollTop + heightDelta;
+      pendingScrollAdjustRef.current = null;
+    } else if (!isLoadingMore) {
+      pendingScrollAdjustRef.current = null;
+    }
+  }, [messages.length, isLoadingMore]);
+
+  // Smart auto-scroll on new incoming/sent messages
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+
+    const totalCount = messages.length;
+    const tailMsg = totalCount > 0 ? messages[totalCount - 1] : undefined;
+    const tailId = tailMsg?.id ?? null;
+
+    if (!hasInitialScrolledRef.current && totalCount > 0 && !isLoadingHistory) {
+      hasInitialScrolledRef.current = true;
+      prevTailIdRef.current = tailId;
+      prevCountRef.current = totalCount;
+      el.scrollTop = el.scrollHeight;
+      isAtBottomRef.current = true;
+      setShowScrollButton(false);
+      setUnreadCount(0);
+      return;
+    }
+
+    const isNewTail = tailId !== null && tailId !== prevTailIdRef.current;
+    const addedCount = Math.max(0, totalCount - prevCountRef.current);
+
+    if (isNewTail && !pendingScrollAdjustRef.current) {
+      const sentByMe =
+        tailMsg?.sender_type === "user" && tailMsg.sender_id === currentUserId;
+
+      if (sentByMe || isAtBottomRef.current) {
+        requestAnimationFrame(() => {
+          scrollToBottom("smooth");
+        });
+      } else {
+        setUnreadCount((count) => count + Math.max(1, addedCount));
+        setShowScrollButton(true);
+      }
+    }
+
+    prevTailIdRef.current = tailId;
+    prevCountRef.current = totalCount;
+  }, [messages, isLoadingHistory, currentUserId, scrollToBottom]);
+
+  // Keep bottom anchored if typing indicator appears while already at bottom
+  useEffect(() => {
+    if (typingSpeakers.length > 0 && isAtBottomRef.current) {
+      requestAnimationFrame(() => {
+        scrollToBottom("smooth");
+      });
+    }
+  }, [typingSpeakers.length, scrollToBottom]);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current) {
+        clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleJumpToMessage = useCallback((messageId: string) => {
+    const target = document.getElementById(`msg-${messageId}`);
+    if (!target) return;
+
+    target.scrollIntoView({ behavior: "smooth", block: "center" });
+    setHighlightedId(messageId);
+    if (highlightTimerRef.current) {
+      clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = setTimeout(() => {
+      setHighlightedId(null);
+    }, 1200);
+  }, []);
+
+  return (
+    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div
+        ref={scrollRef}
+        onScroll={handleScroll}
+        className="chat-scroll flex-1 overflow-y-auto overscroll-contain px-3 py-3 sm:px-4"
+      >
+        {/* Top pagination loader */}
+        {hasMore && (
+          <div className="mb-3 flex justify-center">
+            <button
+              type="button"
+              onClick={() => void triggerLoadMore()}
+              disabled={isLoadingMore}
+              className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3 py-1 text-[11px] font-medium text-zinc-600 shadow-xs transition-colors hover:bg-zinc-100 disabled:opacity-60 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
+            >
+              {isLoadingMore ? (
+                <>
+                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                  <span>Memuat pesan lama...</span>
+                </>
+              ) : (
+                <span>Muat pesan sebelumnya</span>
+              )}
+            </button>
+          </div>
+        )}
+
+        {/* Initial loading state */}
+        {isLoadingHistory && messages.length === 0 && (
+          <div className="flex h-full flex-col items-center justify-center gap-2 py-12 text-zinc-500 dark:text-zinc-400">
+            <Loader2 className="h-5 w-5 animate-spin text-emerald-500" />
+            <p className="text-xs">Memuat obrolan grup...</p>
+          </div>
+        )}
+
+        {/* Empty state */}
+        {!isLoadingHistory && messages.length === 0 && (
+          <div className="flex h-full flex-col items-center justify-center gap-2 py-12 text-center">
+            <p className="text-sm font-semibold text-zinc-700 dark:text-zinc-200">
+              Grup Tongkrongan siap dipakai
+            </p>
+            <p className="max-w-xs text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
+              Lempar topik apa saja — curhat, debat karier, atau tanya rekomendasi
+              makan enak di sekitar kamu.
+            </p>
+          </div>
+        )}
+
+        {/* Message bubbles */}
+        {flattened.map((item) => {
+          const msg = item.message;
+          const senderVisual =
+            msg.sender_type === "ai"
+              ? personaMap.get(msg.sender_id) ?? {
+                  id: msg.sender_id as PersonaId,
+                  displayName: msg.sender_id.replace(/^ai_/, ""),
+                  roleLabel: "",
+                  accentColor: "#60A5FA",
+                  bio: "",
+                  initial: msg.sender_id.replace(/^ai_/, "").charAt(0).toUpperCase() || "A",
+                }
+              : null;
+
+          const quotedMessage = msg.reply_to_message_id
+            ? messageById.get(msg.reply_to_message_id) ?? null
+            : null;
+
+          const quotedSenderVisual =
+            quotedMessage && quotedMessage.sender_type === "ai"
+              ? personaMap.get(quotedMessage.sender_id) ?? null
+              : null;
+
+          const quotedSenderName = quotedMessage
+            ? quotedMessage.sender_type === "user"
+              ? currentUserName
+              : quotedSenderVisual?.displayName ??
+                quotedMessage.sender_id.replace(/^ai_/, "")
+            : null;
+
+          const quotedSenderColor = quotedMessage
+            ? quotedMessage.sender_type === "user"
+              ? "#10B981"
+              : quotedSenderVisual?.accentColor ?? "#60A5FA"
+            : null;
+
+          return (
+            <div key={item.key}>
+              {item.dateLabel && (
+                <div className="my-4 flex justify-center">
+                  <span className="rounded-full border border-zinc-200 bg-white px-3 py-0.5 text-[11px] font-medium text-zinc-600 shadow-xs dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
+                    {item.dateLabel}
+                  </span>
+                </div>
+              )}
+
+              <MessageBubble
+                message={msg}
+                text={item.text}
+                bubbleIndex={item.bubbleIndex}
+                isFirstInGroup={item.isFirstInGroup}
+                isLastInGroup={item.isLastInGroup}
+                isFirstBubbleOfMessage={item.isFirstBubbleOfMessage}
+                isLastBubbleOfMessage={item.isLastBubbleOfMessage}
+                senderVisual={senderVisual}
+                currentUserName={currentUserName}
+                quotedMessage={quotedMessage}
+                quotedSenderName={quotedSenderName}
+                quotedSenderColor={quotedSenderColor}
+                placeCard={msg.place_card}
+                reactions={msg.reactions}
+                personaMap={personaMap}
+                isHighlighted={highlightedId === msg.id}
+                onReply={onReply}
+                onJumpToMessage={handleJumpToMessage}
+              />
+            </div>
+          );
+        })}
+
+        {/* Active multi-AI typing pill */}
+        {typingSpeakers.length > 0 && (
+          <div className="animate-bubble-in mt-3 flex items-end gap-2">
+            <div className="flex -space-x-2">
+              {typingSpeakers.slice(0, 3).map((speakerId) => {
+                const visual = personaMap.get(speakerId);
+                return (
+                  <div
+                    key={speakerId}
+                    className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-zinc-50 text-[10px] font-bold text-zinc-950 dark:border-zinc-950"
+                    style={{
+                      backgroundColor: visual?.accentColor ?? "#60A5FA",
+                    }}
+                    title={visual?.displayName ?? speakerId}
+                  >
+                    {visual?.initial ?? "A"}
+                  </div>
+                );
+              })}
+            </div>
+            <div className="inline-flex h-8 items-center gap-1 rounded-2xl rounded-bl-sm border border-zinc-200 bg-white px-3 shadow-xs dark:border-zinc-800 dark:bg-zinc-900">
+              <span className="typing-dot h-1.5 w-1.5 rounded-full bg-zinc-500 dark:bg-zinc-400" />
+              <span className="typing-dot h-1.5 w-1.5 rounded-full bg-zinc-500 dark:bg-zinc-400" />
+              <span className="typing-dot h-1.5 w-1.5 rounded-full bg-zinc-500 dark:bg-zinc-400" />
+            </div>
+          </div>
+        )}
+
+        <div className="h-2 shrink-0" aria-hidden="true" />
+      </div>
+
+      {/* Floating scroll-to-bottom / new messages pill */}
+      {showScrollButton && (
+        <button
+          type="button"
+          onClick={() => scrollToBottom("smooth")}
+          aria-label="Gulir ke pesan terbaru"
+          className="animate-bubble-in absolute right-4 bottom-3 z-20 inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3 py-2 text-xs font-semibold text-zinc-800 shadow-lg transition-transform hover:scale-[1.03] active:scale-[0.98] dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
+        >
+          {unreadCount > 0 ? (
+            <>
+              <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                {unreadCount > 99 ? "99+" : unreadCount}
+              </span>
+              <span>Pesan baru</span>
+            </>
+          ) : (
+            <span className="sr-only">Ke bawah</span>
+          )}
+          <ArrowDown className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+        </button>
+      )}
+    </div>
+  );
+}

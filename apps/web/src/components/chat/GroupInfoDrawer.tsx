@@ -1,0 +1,342 @@
+"use client";
+
+import { useEffect, useState, type FormEvent } from "react";
+import {
+  CheckCircle2,
+  Loader2,
+  LogOut,
+  MapPin,
+  MapPinOff,
+  ShieldCheck,
+  X,
+} from "lucide-react";
+import type { AuthMode, UserPublic } from "@app/shared-contracts";
+import type { PersonaVisual } from "./persona-meta";
+
+type GroupInfoDrawerProps = {
+  open: boolean;
+  onClose: () => void;
+  personas: readonly PersonaVisual[];
+  user: UserPublic | null;
+  authMode: AuthMode | null;
+  locationEnabled: boolean;
+  isSyncingLocation: boolean;
+  lastLocationGeohash: string | null;
+  onToggleLocation: () => void;
+  isAuthenticating: boolean;
+  authError: string | null;
+  onClaimGuest: (payload: {
+    email: string;
+    password: string;
+    display_name?: string;
+  }) => Promise<void>;
+  onLogout: () => Promise<void>;
+};
+
+export function GroupInfoDrawer({
+  open,
+  onClose,
+  personas,
+  user,
+  authMode,
+  locationEnabled,
+  isSyncingLocation,
+  lastLocationGeohash,
+  onToggleLocation,
+  isAuthenticating,
+  authError,
+  onClaimGuest,
+  onLogout,
+}: GroupInfoDrawerProps) {
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [displayName, setDisplayName] = useState(user?.display_name ?? "");
+  const [claimSuccess, setClaimSuccess] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [open, onClose]);
+
+  useEffect(() => {
+    if (user?.display_name) {
+      setDisplayName(user.display_name);
+    }
+  }, [user?.display_name]);
+
+  if (!open) {
+    return null;
+  }
+
+  const isGuest = user?.account_type === "guest";
+
+  const handleClaimSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setClaimSuccess(false);
+    try {
+      await onClaimGuest({
+        email: email.trim(),
+        password,
+        display_name: displayName.trim() || undefined,
+      });
+      setClaimSuccess(true);
+      setEmail("");
+      setPassword("");
+    } catch {
+      // Error surfaced via authError prop
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center sm:items-stretch sm:justify-end"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Info Grup Tongkrongan"
+    >
+      {/* Backdrop */}
+      <button
+        type="button"
+        onClick={onClose}
+        aria-label="Tutup panel"
+        className="animate-fade-in fixed inset-0 bg-black/55 backdrop-blur-[2px]"
+      />
+
+      {/* Drawer / Sheet */}
+      <aside className="animate-drawer-in relative z-10 flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-3xl border border-zinc-200 bg-white text-zinc-900 shadow-2xl sm:h-full sm:max-h-none sm:max-w-sm sm:rounded-none sm:rounded-l-2xl dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100">
+        {/* Header */}
+        <div className="flex shrink-0 items-center justify-between border-b border-zinc-200 px-4 py-3.5 dark:border-zinc-800">
+          <div>
+            <h2 className="text-sm font-semibold">Info Grup</h2>
+            <p className="text-[11.5px] text-zinc-500 dark:text-zinc-400">
+              Grup Tongkrongan · {personas.length} teman AI
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Tutup info grup"
+            className="flex h-8 w-8 items-center justify-center rounded-full text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        {/* Scrollable body */}
+        <div className="chat-scroll flex-1 space-y-5 overflow-y-auto px-4 py-4 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+          {/* Location Status */}
+          <section className="rounded-2xl border border-zinc-200 bg-zinc-50 p-3.5 dark:border-zinc-800 dark:bg-zinc-900/70">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <div
+                  className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
+                    locationEnabled
+                      ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+                      : "bg-zinc-200 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400"
+                  }`}
+                >
+                  {locationEnabled ? (
+                    <MapPin className="h-4 w-4" aria-hidden="true" />
+                  ) : (
+                    <MapPinOff className="h-4 w-4" aria-hidden="true" />
+                  )}
+                </div>
+                <div>
+                  <p className="text-xs font-semibold">Berbagi Lokasi Pasif</p>
+                  <p className="mt-0.5 text-[11.5px] leading-snug text-zinc-600 dark:text-zinc-400">
+                    {locationEnabled
+                      ? `Aktif${lastLocationGeohash ? ` (area ${lastLocationGeohash})` : ""}`
+                      : "Nonaktif — nyalakan agar rekomendasi makan lebih relevan"}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={onToggleLocation}
+                disabled={isSyncingLocation}
+                className={`shrink-0 rounded-lg px-2.5 py-1.5 text-[11.5px] font-semibold transition-colors disabled:opacity-60 ${
+                  locationEnabled
+                    ? "bg-zinc-200 text-zinc-800 hover:bg-zinc-300 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
+                    : "bg-emerald-600 text-white hover:bg-emerald-500"
+                }`}
+              >
+                {isSyncingLocation ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : locationEnabled ? (
+                  "Matikan"
+                ) : (
+                  "Aktifkan"
+                )}
+              </button>
+            </div>
+          </section>
+
+          {/* 5 AI Personas */}
+          <section>
+            <h3 className="mb-2.5 text-[11px] font-semibold tracking-wider text-zinc-500 uppercase dark:text-zinc-400">
+              Anggota Grup ({personas.length})
+            </h3>
+            <ul className="space-y-2">
+              {personas.map((persona) => (
+                <li
+                  key={persona.id}
+                  className="flex items-start gap-3 rounded-2xl border border-zinc-200 bg-zinc-50 p-3 dark:border-zinc-800 dark:bg-zinc-900/60"
+                >
+                  <div
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-bold text-zinc-950 shadow-xs"
+                    style={{ backgroundColor: persona.accentColor }}
+                  >
+                    {persona.initial}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="text-[13px] font-semibold leading-tight"
+                        style={{ color: persona.accentColor }}
+                      >
+                        {persona.displayName}
+                      </span>
+                      <span
+                        className="h-1.5 w-1.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: persona.accentColor }}
+                        aria-hidden="true"
+                      />
+                    </div>
+                    <p className="mt-0.5 text-[11.5px] font-medium text-zinc-700 dark:text-zinc-300">
+                      {persona.roleLabel}
+                    </p>
+                    <p className="mt-0.5 text-[11.5px] leading-snug text-zinc-500 dark:text-zinc-400">
+                      {persona.bio}
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+
+          {/* Save Account / Claim Guest form */}
+          {isGuest && (
+            <section
+              id="claim-guest-section"
+              className="rounded-2xl border border-emerald-500/35 bg-emerald-500/5 p-3.5 dark:bg-emerald-500/10"
+            >
+              <div className="mb-2.5 flex items-center gap-2">
+                <ShieldCheck
+                  className="h-4 w-4 text-emerald-600 dark:text-emerald-400"
+                  aria-hidden="true"
+                />
+                <h3 className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                  Simpan Akun
+                </h3>
+              </div>
+              <p className="mb-3 text-[11.5px] leading-snug text-zinc-600 dark:text-zinc-300">
+                Ubah sesi tamu menjadi akun permanen agar seluruh riwayat obrolan
+                tetap tersimpan aman.
+              </p>
+
+              <form onSubmit={handleClaimSubmit} className="space-y-2.5">
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
+                    Nama Panggilan
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={60}
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    placeholder="Nama kamu"
+                    className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-600"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
+                    Email
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="kamu@email.com"
+                    className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-600"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
+                    Password (min. 8 karakter)
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-600"
+                  />
+                </div>
+
+                {authError && (
+                  <p className="rounded-lg bg-red-500/10 px-2.5 py-1.5 text-[11px] text-red-600 dark:text-red-400">
+                    {authError}
+                  </p>
+                )}
+
+                {claimSuccess && (
+                  <p className="flex items-center gap-1.5 rounded-lg bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Akun berhasil disimpan!</span>
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={isAuthenticating}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-500 disabled:opacity-50"
+                >
+                  {isAuthenticating && (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  )}
+                  <span>Simpan Akun</span>
+                </button>
+              </form>
+            </section>
+          )}
+
+          {/* Account & Logout */}
+          <section className="border-t border-zinc-200 pt-4 dark:border-zinc-800">
+            {user && (
+              <div className="mb-3 flex items-center justify-between text-xs">
+                <span className="text-zinc-500 dark:text-zinc-400">
+                  Masuk sebagai
+                </span>
+                <span className="font-semibold text-zinc-800 dark:text-zinc-200">
+                  {user.display_name}
+                  {isGuest ? " (Tamu)" : ""}
+                </span>
+              </div>
+            )}
+
+            {authMode !== "dev_bypass" && (
+              <button
+                type="button"
+                onClick={() => void onLogout()}
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-white py-2.5 text-xs font-semibold text-red-600 transition-colors hover:bg-red-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-red-400 dark:hover:bg-red-950/40"
+              >
+                <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Keluar dari Akun</span>
+              </button>
+            )}
+          </section>
+        </div>
+      </aside>
+    </div>
+  );
+}
