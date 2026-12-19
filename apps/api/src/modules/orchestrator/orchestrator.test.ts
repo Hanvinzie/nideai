@@ -666,4 +666,42 @@ describe("orchestrator/prompt-builder context grouping", () => {
     assert.match(prompt.userPrompt, /halo baru muncul nih tadi ketiduran dikit/);
     assert.match(prompt.userPrompt, /btw jadi ngobrol ga/);
   });
+
+  it("places natural 3-4 letter nickname rules in static systemInstruction without moving dynamic context up", () => {
+    const scoring = scoreCandidates({ text: "halo", randomFn: () => 0.5 });
+    const prompt = buildScenePrompt({
+      userText: "halo semuanya",
+      userDisplayName: "Vincent",
+      latestUserMessageId: "00000000-0000-4000-8000-000000000100",
+      replyToMessageId: null,
+      scoring,
+      memorySummary: null,
+      recentMessages: [],
+      timeContext: "Minggu, 20 Des 2026, 02:10 WIB",
+      weatherContext: "Prakiraan cuaca: Cerah Berawan, 27°C.",
+      isLateNight: true,
+      location: {
+        is_location_topic: false,
+        is_map_confirm: false,
+        user_has_location: false,
+        places_available: false,
+        places: [],
+      },
+    });
+
+    assert.match(prompt.systemInstruction, /NAMA PANGGILAN NATURAL \(3-4 HURUF\)/);
+    assert.match(prompt.systemInstruction, /Vincent -> Vin \(JANGAN Vince\)/);
+    assert.match(prompt.systemInstruction, /Nicholas -> Nico \(JANGAN Nicho\)/);
+    assert.match(prompt.systemInstruction, /Jonathan -> Jon atau Jona/);
+    assert.match(prompt.systemInstruction, /Daniel -> Dan atau Dani/);
+    assert.match(prompt.systemInstruction, /Alexander -> Alex/);
+
+    // Dynamic context must remain strictly inside userPrompt for prompt caching
+    assert.doesNotMatch(prompt.systemInstruction, /02:10 WIB/);
+    assert.doesNotMatch(prompt.systemInstruction, /Cerah Berawan/);
+    assert.doesNotMatch(prompt.systemInstruction, /=== DINAMIKA WAVE ===/);
+    assert.match(prompt.userPrompt, /\[KONTEKS REAL-TIME\]/);
+    assert.match(prompt.userPrompt, /02:10 WIB/);
+    assert.match(prompt.userPrompt, /Cerah Berawan/);
+  });
 });

@@ -133,6 +133,7 @@ export async function compactRoomMemoryIfNeeded(roomId: string): Promise<boolean
     const prompt = [
       "Ringkas percakapan grup ini menjadi rolling summary Bahasa Indonesia yang padat (MAKSIMAL 180 kata).",
       "Sertakan pula fakta penting tentang user (preferensi makanan, pekerjaan/topik yang dikhawatirkan, catatan personal).",
+      "Catatan nama panggilan: catat panggilan user hanya jika berupa panggilan 3-4 huruf yang natural (contoh: Vincent -> Vin, bukan Vince) atau memang diminta langsung oleh user; jangan mengunci potongan janggal 5 huruf dari pesan lama.",
       "",
       "Ringkasan sebelumnya:",
       existingSummary?.summaryText || "(belum ada)",
