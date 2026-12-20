@@ -1,7 +1,8 @@
-import type { PersonaId, PersonaPublic } from "@app/shared-contracts";
+import type { AnySpeakerId, PersonaId, PersonaPublic } from "@app/shared-contracts";
+import { BOARD_CHAIRMAN, BOARD_PERSONA_LIST } from "@/config/boardPersonas";
 
 export type PersonaVisual = {
-  id: PersonaId;
+  id: AnySpeakerId;
   displayName: string;
   roleLabel: string;
   accentColor: string;
@@ -77,6 +78,26 @@ export function resolvePersonaVisuals(
   }));
 }
 
+export const BOARD_PERSONA_VISUALS: readonly PersonaVisual[] = [
+  ...BOARD_PERSONA_LIST.map((p) => ({
+    id: p.id as AnySpeakerId,
+    displayName: p.name,
+    roleLabel: p.roleTitle,
+    accentColor: p.accentColor,
+    bio: p.focus,
+    initial: p.initial,
+  })),
+];
+
+export const CHAIRMAN_VISUAL: PersonaVisual = {
+  id: "chairman",
+  displayName: BOARD_CHAIRMAN.name,
+  roleLabel: BOARD_CHAIRMAN.roleTitle,
+  accentColor: "#10B981",
+  bio: BOARD_CHAIRMAN.description,
+  initial: "C",
+};
+
 export function getPersonaVisualMap(
   personas: readonly PersonaPublic[],
 ): Map<string, PersonaVisual> {
@@ -87,11 +108,15 @@ export function getPersonaVisualMap(
   for (const visual of resolvePersonaVisuals(personas)) {
     map.set(visual.id, visual);
   }
+  for (const boardVisual of BOARD_PERSONA_VISUALS) {
+    map.set(boardVisual.id, boardVisual);
+  }
+  map.set(CHAIRMAN_VISUAL.id, CHAIRMAN_VISUAL);
   return map;
 }
 
 export function formatTypingSubtitle(
-  typingSpeakers: readonly PersonaId[],
+  typingSpeakers: readonly AnySpeakerId[],
   personaMap: ReadonlyMap<string, PersonaVisual>,
   allVisuals: readonly PersonaVisual[],
 ): string {

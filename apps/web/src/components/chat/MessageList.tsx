@@ -9,7 +9,7 @@ import {
   useState,
 } from "react";
 import { ArrowDown, Loader2 } from "lucide-react";
-import type { PersonaId } from "@app/shared-contracts";
+import type { AnySpeakerId, RoomType } from "@app/shared-contracts";
 import type { ChatMessageItem } from "@/stores/chat.store";
 import { MessageBubble } from "./MessageBubble";
 import { formatDateLabel, type PersonaVisual } from "./persona-meta";
@@ -30,8 +30,9 @@ type FlattenedBubble = {
 };
 
 type MessageListProps = {
+  roomType?: RoomType;
   messages: readonly ChatMessageItem[];
-  typingSpeakers: readonly PersonaId[];
+  typingSpeakers: readonly AnySpeakerId[];
   personaMap: ReadonlyMap<string, PersonaVisual>;
   currentUserId: string;
   currentUserName: string;
@@ -52,6 +53,7 @@ function getDayKey(iso: string): string {
 }
 
 export function MessageList({
+  roomType = "tongkrongan",
   messages,
   typingSpeakers,
   personaMap,
@@ -127,7 +129,11 @@ export function MessageList({
       );
 
       const bubbles =
-        msg.display_bubbles.length > 0 ? msg.display_bubbles : [msg.canonical_text];
+        roomType === "board_meeting"
+          ? [msg.canonical_text]
+          : msg.display_bubbles.length > 0
+            ? msg.display_bubbles
+            : [msg.canonical_text];
 
       bubbles.forEach((text, bIdx) => {
         const isFirstBubble = bIdx === 0;
@@ -366,11 +372,14 @@ export function MessageList({
         {!isLoadingHistory && messages.length === 0 && (
           <div className="flex h-full flex-col items-center justify-center gap-2 py-12 text-center">
             <p className="text-sm font-semibold text-zinc-700 dark:text-zinc-200">
-              Grup Tongkrongan siap dipakai
+              {roomType === "board_meeting"
+                ? "Ruang Board Meeting siap dimulai"
+                : "Grup Tongkrongan siap dipakai"}
             </p>
             <p className="max-w-xs text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
-              Lempar topik apa saja — curhat, debat karier, atau tanya rekomendasi
-              makan enak di sekitar kamu.
+              {roomType === "board_meeting"
+                ? "Tetapkan agenda di atas atau sampaikan topik keputusan. Para eksekutif AI akan memberi analisis kritis dan Moderator akan mengarahkan kembali ke Anda sebagai Chairman."
+                : "Lempar topik apa saja — curhat, debat karier, atau tanya rekomendasi makan enak di sekitar kamu."}
             </p>
           </div>
         )}
@@ -381,7 +390,7 @@ export function MessageList({
           const senderVisual =
             msg.sender_type === "ai"
               ? personaMap.get(msg.sender_id) ?? {
-                  id: msg.sender_id as PersonaId,
+                  id: msg.sender_id as AnySpeakerId,
                   displayName: msg.sender_id.replace(/^ai_/, ""),
                   roleLabel: "",
                   accentColor: "#60A5FA",

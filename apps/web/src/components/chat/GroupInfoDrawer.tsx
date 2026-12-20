@@ -10,12 +10,13 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
-import type { AuthMode, PersonaId, UserPublic } from "@app/shared-contracts";
+import type { AnySpeakerId, AuthMode, UserPublic } from "@app/shared-contracts";
 import type { PersonaVisual } from "./persona-meta";
 
 export type GroupInfoPanelProps = {
+  roomTitle?: string;
   personas: readonly PersonaVisual[];
-  typingSpeakers?: readonly PersonaId[];
+  typingSpeakers?: readonly AnySpeakerId[];
   user: UserPublic | null;
   authMode: AuthMode | null;
   locationEnabled: boolean;
@@ -39,6 +40,7 @@ type GroupInfoDrawerProps = GroupInfoPanelProps & {
 };
 
 export function GroupInfoPanelContent({
+  roomTitle = "Info Grup",
   personas,
   typingSpeakers = [],
   user,
@@ -333,7 +335,7 @@ export function GroupInfoDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center sm:items-stretch sm:justify-end lg:hidden"
+      className="fixed inset-0 z-50 flex items-end justify-center sm:items-stretch sm:justify-end"
       role="dialog"
       aria-modal="true"
       aria-label="Info Grup Tongkrongan"
@@ -353,7 +355,7 @@ export function GroupInfoDrawer({
           <div className="min-w-0 flex-1">
             <h2 className="truncate text-sm font-semibold">Info Grup</h2>
             <p className="truncate text-[11.5px] text-zinc-500 dark:text-zinc-400">
-              Grup Tongkrongan · {panelProps.personas.length} teman AI
+              {panelProps.roomTitle ?? "Grup Tongkrongan"} · {panelProps.personas.length} anggota AI
             </p>
           </div>
           <button

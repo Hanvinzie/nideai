@@ -9,6 +9,7 @@ import type {
   LoginRequest,
   PersonaPublic,
   RegisterRequest,
+  RoomSummary,
   UserPublic,
 } from "@app/shared-contracts";
 import {
@@ -23,6 +24,7 @@ export type AuthState = {
   features: BootstrapFeatures | null;
   user: UserPublic | null;
   defaultRoomId: string | null;
+  rooms: RoomSummary[];
   personas: PersonaPublic[];
   accessToken: string | null;
   bootstrapped: boolean;
@@ -65,6 +67,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
     features: null,
     user: null,
     defaultRoomId: null,
+    rooms: [],
     personas: [],
     accessToken: null,
     bootstrapped: false,
@@ -104,6 +107,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
           features: data.features,
           user: data.user ?? state.user,
           defaultRoomId: data.default_room_id ?? state.defaultRoomId,
+          rooms: data.rooms ?? state.rooms,
           personas: data.personas,
           bootstrapped: true,
           isBootstrapping: false,
@@ -230,6 +234,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
           user: null,
           accessToken: null,
           defaultRoomId: null,
+          rooms: [],
           isAuthenticating: false,
         });
       }

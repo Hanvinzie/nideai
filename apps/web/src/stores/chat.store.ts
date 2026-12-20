@@ -1,17 +1,40 @@
 import { create } from "zustand";
 import type {
+  AnySpeakerId,
+  BoardAgendaResponse,
+  BoardMinutesResponse,
+  BoardStopResponse,
   GetMessagesResponse,
   LocationSyncRequest,
   Message,
-  PersonaId,
+  RoomSummary,
   WsServerEvent,
 } from "@app/shared-contracts";
+import { BOARD_CHAIRMAN, BOARD_PERSONAS } from "@/config/boardPersonas";
 import { apiDelete, apiGet, apiPost } from "@/lib/api-client";
 import { ChatWsClient, type WsConnectionStatus } from "@/lib/ws-client";
+import {
+  appendRoomMessage,
+  createInitialRoomState,
+  markRoomAsRead,
+  updateRoomMessage,
+  type Message as RoomMessage,
+  type RoleId,
+  type RoomsStateMap,
+  type RoomState,
+} from "@/types/chat";
 
 export type ChatMessageItem = Message & {
   client_msg_id?: string;
   delivery_status?: "sending" | "sent" | "failed";
+  isStreaming?: boolean;
+};
+
+type RoomCursorState = {
+  nextCursor: string | null;
+  hasMore: boolean;
+  isLoadingHistory: boolean;
+  isLoadingMore: boolean;
 };
 
 type LocationSyncApiResponse = {
@@ -22,36 +45,47 @@ type LocationSyncApiResponse = {
   updated_at: string;
 };
 
+const EMPTY_CURSOR: RoomCursorState = {
+  nextCursor: null,
+  hasMore: false,
+  isLoadingHistory: false,
+  isLoadingMore: false,
+};
+
 export type ChatState = {
-  roomId: string | null;
-  messages: ChatMessageItem[];
-  nextCursor: string | null;
-  hasMore: boolean;
-  isLoadingHistory: boolean;
-  isLoadingMore: boolean;
-  typingSpeakers: PersonaId[];
-  connectionStatus: WsConnectionStatus;
+  rooms: RoomsStateMap;
+  roomOrder: string[];
+  activeRoomId: string | null;
+  roomMessages: Record<string, ChatMessageItem[]>;
+  roomCursors: Record<string, RoomCursorState>;
+  roomTyping: Record<string, AnySpeakerId[]>;
+  roomWaveIds: Record<string, string | null>;
+  roomConnectionStatus: Record<string, WsConnectionStatus>;
   replyTarget: ChatMessageItem | null;
-  activeWaveId: string | null;
   locationEnabled: boolean;
   isSyncingLocation: boolean;
   lastLocationGeohash: string | null;
   error: string | null;
+  isGeneratingMinutes: Record<string, boolean>;
 
-  connectRoom: (roomId: string) => Promise<void>;
-  disconnectRoom: () => void;
+  initRooms: (summaries: readonly RoomSummary[], isDesktop: boolean) => Promise<void>;
+  selectRoom: (roomId: string | null) => void;
+  disconnectAllRooms: () => void;
   loadMessages: (roomId: string) => Promise<void>;
-  loadMoreMessages: () => Promise<void>;
-  sendMessage: (text: string, userId: string) => void;
-  interruptTurn: () => void;
+  loadMoreMessages: (roomId: string) => Promise<void>;
+  sendMessage: (roomId: string, text: string, userId: string) => void;
+  interruptTurn: (roomId: string) => void;
+  updateAgenda: (roomId: string, agenda: string) => Promise<void>;
+  stopBoardRoom: (roomId: string) => Promise<void>;
+  requestMinutes: (roomId: string) => Promise<BoardMinutesResponse | null>;
   setReplyTarget: (message: ChatMessageItem | null) => void;
   syncLocation: (coords: LocationSyncRequest) => Promise<void>;
   clearLocation: () => Promise<void>;
-  handleServerEvent: (event: WsServerEvent) => void;
+  handleServerEvent: (roomId: string, event: WsServerEvent) => void;
   reset: () => void;
 };
 
-let wsClientInstance: ChatWsClient | null = null;
+const wsClients = new Map<string, ChatWsClient>();
 
 function getClientTimezone(): string {
   try {
@@ -61,18 +95,36 @@ function getClientTimezone(): string {
   }
 }
 
-function ensureWsClient(): ChatWsClient {
-  if (!wsClientInstance) {
-    wsClientInstance = new ChatWsClient({
+function resolveSenderName(senderId: string, senderType: "user" | "ai"): string {
+  if (senderType === "user" || senderId === "chairman") {
+    return BOARD_CHAIRMAN.name;
+  }
+  const boardPersona = BOARD_PERSONAS[senderId as keyof typeof BOARD_PERSONAS];
+  if (boardPersona) {
+    return boardPersona.name;
+  }
+  return senderId.replace(/^ai_/, "");
+}
+
+function ensureWsClient(roomId: string): ChatWsClient {
+  let client = wsClients.get(roomId);
+  if (!client) {
+    client = new ChatWsClient({
       onEvent: (event) => {
-        useChatStore.getState().handleServerEvent(event);
+        useChatStore.getState().handleServerEvent(roomId, event);
       },
       onStatusChange: (status) => {
-        useChatStore.setState({ connectionStatus: status });
+        useChatStore.setState((state) => ({
+          roomConnectionStatus: {
+            ...state.roomConnectionStatus,
+            [roomId]: status,
+          },
+        }));
       },
     });
+    wsClients.set(roomId, client);
   }
-  return wsClientInstance;
+  return client;
 }
 
 function sortChronological(items: readonly ChatMessageItem[]): ChatMessageItem[] {
@@ -100,116 +152,291 @@ function mergeMessages(
   return sortChronological(Array.from(byId.values()));
 }
 
+function toRoomMessage(msg: ChatMessageItem): RoomMessage {
+  return {
+    id: msg.id,
+    roomId: msg.room_id,
+    senderId: msg.sender_id,
+    senderName: resolveSenderName(msg.sender_id, msg.sender_type),
+    content: msg.canonical_text,
+    timestamp: new Date(msg.created_at).getTime(),
+    isStreaming: msg.isStreaming,
+  };
+}
+
+function updateSingleRoom(
+  rooms: RoomsStateMap,
+  roomId: string,
+  updater: (room: RoomState) => RoomState,
+): RoomsStateMap {
+  const current = rooms[roomId];
+  if (!current) {
+    return rooms;
+  }
+  return {
+    ...rooms,
+    [roomId]: updater(current),
+  };
+}
+
 export const useChatStore = create<ChatState>((set, get) => ({
-  roomId: null,
-  messages: [],
-  nextCursor: null,
-  hasMore: false,
-  isLoadingHistory: false,
-  isLoadingMore: false,
-  typingSpeakers: [],
-  connectionStatus: "disconnected",
+  rooms: {},
+  roomOrder: [],
+  activeRoomId: null,
+  roomMessages: {},
+  roomCursors: {},
+  roomTyping: {},
+  roomWaveIds: {},
+  roomConnectionStatus: {},
   replyTarget: null,
-  activeWaveId: null,
   locationEnabled: false,
   isSyncingLocation: false,
   lastLocationGeohash: null,
   error: null,
+  isGeneratingMinutes: {},
 
-  connectRoom: async (roomId) => {
-    const prevRoomId = get().roomId;
-    if (prevRoomId !== roomId) {
-      set({
-        roomId,
-        messages: [],
-        nextCursor: null,
-        hasMore: false,
-        typingSpeakers: [],
-        replyTarget: null,
-        activeWaveId: null,
-        error: null,
-      });
+  initRooms: async (summaries, isDesktop) => {
+    if (summaries.length === 0) {
+      return;
     }
 
-    await get().loadMessages(roomId);
-    const client = ensureWsClient();
-    await client.connect(roomId);
+    set((state) => {
+      const nextRooms: RoomsStateMap = { ...state.rooms };
+      const nextMessages = { ...state.roomMessages };
+      const nextCursors = { ...state.roomCursors };
+      const nextTyping = { ...state.roomTyping };
+      const nextOrder: string[] = [];
+
+      for (const summary of summaries) {
+        nextOrder.push(summary.id);
+        const existing = nextRooms[summary.id];
+        if (!existing) {
+          const initial = createInitialRoomState({
+            roomId: summary.id,
+            name: summary.name,
+            type: summary.type,
+            agenda: summary.agenda ?? "",
+          });
+          initial.currentRebuttalRound = summary.current_rebuttal_round ?? 0;
+          initial.maxRebuttalRounds =
+            summary.max_rebuttal_rounds ??
+            (summary.type === "board_meeting" ? 2 : 0);
+          if (summary.last_message_preview) {
+            initial.messages = [
+              {
+                id: `preview_${summary.id}`,
+                roomId: summary.id,
+                senderId: "system",
+                senderName: summary.name,
+                content: summary.last_message_preview,
+                timestamp: new Date(summary.last_message_at).getTime(),
+              },
+            ];
+          }
+          nextRooms[summary.id] = initial;
+        } else if (!existing.agenda && summary.agenda) {
+          nextRooms[summary.id] = {
+            ...existing,
+            agenda: summary.agenda,
+          };
+        }
+
+        if (!nextMessages[summary.id]) {
+          nextMessages[summary.id] = [];
+        }
+        if (!nextCursors[summary.id]) {
+          nextCursors[summary.id] = { ...EMPTY_CURSOR };
+        }
+        if (!nextTyping[summary.id]) {
+          nextTyping[summary.id] = [];
+        }
+      }
+
+      const boardRoom = summaries.find((s) => s.type === "board_meeting");
+      const defaultActiveId = isDesktop
+        ? (boardRoom?.id ?? summaries[0]!.id)
+        : null;
+      const nextActiveId =
+        state.activeRoomId && nextRooms[state.activeRoomId]
+          ? state.activeRoomId
+          : defaultActiveId;
+
+      return {
+        rooms: nextActiveId ? markRoomAsRead(nextRooms, nextActiveId) : nextRooms,
+        roomOrder: nextOrder,
+        activeRoomId: nextActiveId,
+        roomMessages: nextMessages,
+        roomCursors: nextCursors,
+        roomTyping: nextTyping,
+      };
+    });
+
+    // Connect and load ALL rooms in parallel so background rooms keep working
+    await Promise.all(
+      summaries.map(async (summary) => {
+        const client = ensureWsClient(summary.id);
+        await Promise.all([
+          get().loadMessages(summary.id),
+          client.connect(summary.id),
+        ]);
+      }),
+    );
   },
 
-  disconnectRoom: () => {
-    wsClientInstance?.disconnect();
-    set({
-      connectionStatus: "disconnected",
-      typingSpeakers: [],
-      activeWaveId: null,
-    });
+  selectRoom: (roomId) => {
+    set((state) => ({
+      activeRoomId: roomId,
+      replyTarget: null,
+      rooms: roomId ? markRoomAsRead(state.rooms, roomId) : state.rooms,
+    }));
+  },
+
+  disconnectAllRooms: () => {
+    for (const client of wsClients.values()) {
+      client.disconnect();
+    }
+    wsClients.clear();
   },
 
   loadMessages: async (roomId) => {
-    set({ isLoadingHistory: true, error: null });
+    set((state) => ({
+      roomCursors: {
+        ...state.roomCursors,
+        [roomId]: {
+          ...(state.roomCursors[roomId] ?? EMPTY_CURSOR),
+          isLoadingHistory: true,
+        },
+      },
+      error: null,
+    }));
+
     try {
       const data = await apiGet<GetMessagesResponse>(
         `/v1/rooms/${encodeURIComponent(roomId)}/messages?limit=30`,
       );
-      set((state) => ({
-        messages: mergeMessages(state.messages, data.messages),
-        nextCursor: data.next_cursor,
-        hasMore: Boolean(data.next_cursor),
-        isLoadingHistory: false,
-      }));
+      set((state) => {
+        const merged = mergeMessages(state.roomMessages[roomId] ?? [], data.messages);
+        return {
+          roomMessages: {
+            ...state.roomMessages,
+            [roomId]: merged,
+          },
+          rooms: updateSingleRoom(state.rooms, roomId, (room) => ({
+            ...room,
+            messages: merged.map(toRoomMessage),
+          })),
+          roomCursors: {
+            ...state.roomCursors,
+            [roomId]: {
+              nextCursor: data.next_cursor,
+              hasMore: Boolean(data.next_cursor),
+              isLoadingHistory: false,
+              isLoadingMore: false,
+            },
+          },
+        };
+      });
     } catch (error) {
-      set({
-        isLoadingHistory: false,
+      set((state) => ({
+        roomCursors: {
+          ...state.roomCursors,
+          [roomId]: {
+            ...(state.roomCursors[roomId] ?? EMPTY_CURSOR),
+            isLoadingHistory: false,
+          },
+        },
         error:
           error instanceof Error
             ? error.message
             : "Gagal memuat riwayat percakapan.",
-      });
+      }));
     }
   },
 
-  loadMoreMessages: async () => {
-    const { roomId, nextCursor, isLoadingMore, hasMore } = get();
-    if (!roomId || !nextCursor || isLoadingMore || !hasMore) {
+  loadMoreMessages: async (roomId) => {
+    const cursorState = get().roomCursors[roomId];
+    if (
+      !cursorState ||
+      !cursorState.nextCursor ||
+      cursorState.isLoadingMore ||
+      !cursorState.hasMore
+    ) {
       return;
     }
 
-    set({ isLoadingMore: true });
+    set((state) => ({
+      roomCursors: {
+        ...state.roomCursors,
+        [roomId]: {
+          ...cursorState,
+          isLoadingMore: true,
+        },
+      },
+    }));
+
     try {
       const data = await apiGet<GetMessagesResponse>(
-        `/v1/rooms/${encodeURIComponent(roomId)}/messages?cursor=${encodeURIComponent(nextCursor)}&limit=30`,
+        `/v1/rooms/${encodeURIComponent(roomId)}/messages?cursor=${encodeURIComponent(cursorState.nextCursor)}&limit=30`,
       );
-      set((state) => ({
-        messages: mergeMessages(state.messages, data.messages),
-        nextCursor: data.next_cursor,
-        hasMore: Boolean(data.next_cursor),
-        isLoadingMore: false,
-      }));
+      set((state) => {
+        const merged = mergeMessages(state.roomMessages[roomId] ?? [], data.messages);
+        return {
+          roomMessages: {
+            ...state.roomMessages,
+            [roomId]: merged,
+          },
+          rooms: updateSingleRoom(state.rooms, roomId, (room) => ({
+            ...room,
+            messages: merged.map(toRoomMessage),
+          })),
+          roomCursors: {
+            ...state.roomCursors,
+            [roomId]: {
+              nextCursor: data.next_cursor,
+              hasMore: Boolean(data.next_cursor),
+              isLoadingHistory: false,
+              isLoadingMore: false,
+            },
+          },
+        };
+      });
     } catch {
-      set({ isLoadingMore: false });
+      set((state) => ({
+        roomCursors: {
+          ...state.roomCursors,
+          [roomId]: {
+            ...(state.roomCursors[roomId] ?? EMPTY_CURSOR),
+            isLoadingMore: false,
+          },
+        },
+      }));
     }
   },
 
-  sendMessage: (rawText, userId) => {
+  sendMessage: (roomId, rawText, userId) => {
     const text = rawText.trim();
-    const { roomId, replyTarget } = get();
-    if (!text || !roomId) {
+    const room = get().rooms[roomId];
+    if (!text || !room) {
       return;
     }
 
+    const { replyTarget } = get();
     const clientMsgId = `tmp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const replyToId =
-      replyTarget && replyTarget.delivery_status !== "sending"
+      replyTarget &&
+      replyTarget.room_id === roomId &&
+      replyTarget.delivery_status !== "sending"
         ? replyTarget.id
         : null;
 
+    const senderId = room.type === "board_meeting" ? "chairman" : userId;
     const optimisticMessage: ChatMessageItem = {
       id: clientMsgId,
       room_id: roomId,
       sender_type: "user",
-      sender_id: userId,
+      sender_id: senderId,
       reply_to_message_id: replyToId,
-      display_bubbles: [text],
+      display_bubbles: [text.slice(0, 280)],
       canonical_text: text,
       place_card: null,
       reactions: [],
@@ -218,7 +445,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       delivery_status: "sending",
     };
 
-    const client = ensureWsClient();
+    const client = ensureWsClient(roomId);
     const sent = client.sendMessage({
       client_msg_id: clientMsgId,
       text,
@@ -226,26 +453,140 @@ export const useChatStore = create<ChatState>((set, get) => ({
       timezone: getClientTimezone(),
     });
 
-    set((state) => ({
-      messages: [
-        ...state.messages,
-        {
-          ...optimisticMessage,
-          delivery_status: sent ? "sending" : "failed",
+    const controller =
+      room.type === "board_meeting" && sent ? new AbortController() : null;
+
+    set((state) => {
+      const nextMsg: ChatMessageItem = {
+        ...optimisticMessage,
+        delivery_status: sent ? "sending" : "failed",
+      };
+      const existingList = state.roomMessages[roomId] ?? [];
+      return {
+        roomMessages: {
+          ...state.roomMessages,
+          [roomId]: [...existingList, nextMsg],
         },
-      ],
-      replyTarget: null,
-      typingSpeakers: [],
+        rooms: updateSingleRoom(
+          appendRoomMessage(state.rooms, toRoomMessage(nextMsg), roomId),
+          roomId,
+          (curr) => ({
+            ...curr,
+            ...(controller
+              ? {
+                  isProcessing: true,
+                  currentRebuttalRound: 0,
+                  abortController: controller,
+                }
+              : {}),
+          }),
+        ),
+        replyTarget: null,
+        roomTyping: {
+          ...state.roomTyping,
+          [roomId]: [],
+        },
+      };
+    });
+  },
+
+  interruptTurn: (roomId) => {
+    const waveId = get().roomWaveIds[roomId];
+    if (!waveId) {
+      return;
+    }
+    wsClients.get(roomId)?.interruptTurn(waveId);
+    set((state) => ({
+      roomTyping: { ...state.roomTyping, [roomId]: [] },
+      roomWaveIds: { ...state.roomWaveIds, [roomId]: null },
+      rooms: updateSingleRoom(state.rooms, roomId, (room) => ({
+        ...room,
+        isProcessing: false,
+        activeSpeakers: [],
+      })),
     }));
   },
 
-  interruptTurn: () => {
-    const { activeWaveId } = get();
-    if (!activeWaveId) {
-      return;
+  updateAgenda: async (roomId, rawAgenda) => {
+    const agenda = rawAgenda.trim().slice(0, 500);
+    set((state) => ({
+      rooms: updateSingleRoom(state.rooms, roomId, (room) => ({
+        ...room,
+        agenda,
+      })),
+    }));
+
+    try {
+      const data = await apiPost<BoardAgendaResponse>(
+        `/v1/rooms/${encodeURIComponent(roomId)}/agenda`,
+        { agenda },
+      );
+      set((state) => ({
+        rooms: updateSingleRoom(state.rooms, roomId, (room) => ({
+          ...room,
+          agenda: data.agenda,
+        })),
+      }));
+    } catch (error) {
+      set({
+        error:
+          error instanceof Error ? error.message : "Gagal menyimpan agenda rapat.",
+      });
     }
-    wsClientInstance?.interruptTurn(activeWaveId);
-    set({ typingSpeakers: [], activeWaveId: null });
+  },
+
+  stopBoardRoom: async (roomId) => {
+    const room = get().rooms[roomId];
+    room?.abortController?.abort();
+
+    const waveId = get().roomWaveIds[roomId];
+    if (waveId) {
+      wsClients.get(roomId)?.interruptTurn(waveId);
+    }
+
+    set((state) => ({
+      roomTyping: { ...state.roomTyping, [roomId]: [] },
+      rooms: updateSingleRoom(state.rooms, roomId, (curr) => ({
+        ...curr,
+        isProcessing: false,
+        activeSpeakers: [],
+        abortController: null,
+      })),
+    }));
+
+    try {
+      await apiPost<BoardStopResponse>(
+        `/v1/rooms/${encodeURIComponent(roomId)}/stop`,
+        {},
+      );
+    } catch {
+      // Best-effort backend stop call
+    }
+  },
+
+  requestMinutes: async (roomId) => {
+    set((state) => ({
+      isGeneratingMinutes: { ...state.isGeneratingMinutes, [roomId]: true },
+      error: null,
+    }));
+
+    try {
+      const data = await apiPost<BoardMinutesResponse>(
+        `/v1/rooms/${encodeURIComponent(roomId)}/minutes`,
+        {},
+      );
+      return data;
+    } catch (error) {
+      set({
+        error:
+          error instanceof Error ? error.message : "Gagal menyusun notulen rapat.",
+      });
+      return null;
+    } finally {
+      set((state) => ({
+        isGeneratingMinutes: { ...state.isGeneratingMinutes, [roomId]: false },
+      }));
+    }
   },
 
   setReplyTarget: (message) => set({ replyTarget: message }),
@@ -288,44 +629,66 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }
   },
 
-  handleServerEvent: (event) => {
+  handleServerEvent: (roomId, event) => {
     switch (event.type) {
       case "pong":
         return;
 
       case "message.ack": {
         const { client_msg_id, message_id, created_at } = event.payload;
-        set((state) => ({
-          messages: state.messages.map((msg) =>
+        set((state) => {
+          const list = (state.roomMessages[roomId] ?? []).map((msg) =>
             msg.client_msg_id === client_msg_id || msg.id === client_msg_id
               ? {
                   ...msg,
                   id: message_id,
                   created_at,
-                  delivery_status: "sent",
+                  delivery_status: "sent" as const,
                 }
               : msg,
-          ),
-        }));
+          );
+          return {
+            roomMessages: {
+              ...state.roomMessages,
+              [roomId]: list,
+            },
+            rooms: updateSingleRoom(state.rooms, roomId, (room) => ({
+              ...room,
+              messages: room.messages.map((m) =>
+                m.id === client_msg_id
+                  ? { ...m, id: message_id, timestamp: new Date(created_at).getTime() }
+                  : m,
+              ),
+            })),
+          };
+        });
         return;
       }
 
       case "ai.typing": {
         const { wave_id, speaker_id, is_typing } = event.payload;
-        if (!speaker_id.startsWith("ai_")) {
-          return;
-        }
-        const personaSpeakerId = speaker_id as PersonaId;
         set((state) => {
-          const nextSet = new Set(state.typingSpeakers);
+          const nextSet = new Set<AnySpeakerId>(state.roomTyping[roomId] ?? []);
           if (is_typing) {
-            nextSet.add(personaSpeakerId);
+            nextSet.add(speaker_id);
           } else {
-            nextSet.delete(personaSpeakerId);
+            nextSet.delete(speaker_id);
           }
+          const typingList = Array.from(nextSet);
           return {
-            activeWaveId: wave_id,
-            typingSpeakers: Array.from(nextSet),
+            roomWaveIds: { ...state.roomWaveIds, [roomId]: wave_id },
+            roomTyping: { ...state.roomTyping, [roomId]: typingList },
+            rooms: updateSingleRoom(state.rooms, roomId, (room) => ({
+              ...room,
+              isProcessing:
+                room.type === "tongkrongan"
+                  ? typingList.length > 0
+                  : room.isProcessing || typingList.length > 0,
+              activeSpeakers:
+                room.type === "board_meeting"
+                  ? (typingList as RoleId[])
+                  : room.activeSpeakers,
+            })),
           };
         });
         return;
@@ -344,10 +707,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
         } = event.payload;
 
         set((state) => {
-          const roomId = state.roomId ?? "";
-          const existingIndex = state.messages.findIndex(
-            (m) => m.id === message_id,
-          );
+          const existingList = state.roomMessages[roomId] ?? [];
+          const existingIndex = existingList.findIndex((m) => m.id === message_id);
 
           if (existingIndex === -1) {
             const newMessage: ChatMessageItem = {
@@ -364,12 +725,20 @@ export const useChatStore = create<ChatState>((set, get) => ({
               delivery_status: "sent",
             };
             return {
-              activeWaveId: wave_id,
-              messages: [...state.messages, newMessage],
+              roomWaveIds: { ...state.roomWaveIds, [roomId]: wave_id },
+              roomMessages: {
+                ...state.roomMessages,
+                [roomId]: [...existingList, newMessage],
+              },
+              rooms: appendRoomMessage(
+                state.rooms,
+                toRoomMessage(newMessage),
+                state.activeRoomId,
+              ),
             };
           }
 
-          const updated = state.messages.map((msg, idx) => {
+          const updated = existingList.map((msg, idx) => {
             if (idx !== existingIndex) {
               return msg;
             }
@@ -383,18 +752,131 @@ export const useChatStore = create<ChatState>((set, get) => ({
             };
           });
 
+          const targetMsg = updated[existingIndex];
           return {
-            activeWaveId: wave_id,
-            messages: updated,
+            roomWaveIds: { ...state.roomWaveIds, [roomId]: wave_id },
+            roomMessages: {
+              ...state.roomMessages,
+              [roomId]: updated,
+            },
+            rooms: targetMsg
+              ? updateRoomMessage(state.rooms, roomId, message_id, (curr) => ({
+                  ...curr,
+                  content: targetMsg.canonical_text,
+                }))
+              : state.rooms,
           };
         });
         return;
       }
 
+      case "message.chunk": {
+        const {
+          wave_id,
+          message_id,
+          speaker_id,
+          speaker_name,
+          content,
+          is_done,
+          created_at,
+        } = event.payload;
+
+        set((state) => {
+          const existingList = state.roomMessages[roomId] ?? [];
+          const existingIndex = existingList.findIndex((m) => m.id === message_id);
+
+          if (existingIndex === -1) {
+            const newMessage: ChatMessageItem = {
+              id: message_id,
+              room_id: roomId,
+              sender_type: "ai",
+              sender_id: speaker_id,
+              reply_to_message_id: null,
+              display_bubbles: [content.slice(0, 280) || "..."],
+              canonical_text: content,
+              place_card: null,
+              reactions: [],
+              created_at,
+              delivery_status: "sent",
+              isStreaming: !is_done,
+            };
+            const roomMsg: RoomMessage = {
+              id: message_id,
+              roomId,
+              senderId: speaker_id,
+              senderName: speaker_name,
+              content,
+              timestamp: new Date(created_at).getTime(),
+              isStreaming: !is_done,
+            };
+            return {
+              roomWaveIds: { ...state.roomWaveIds, [roomId]: wave_id },
+              roomMessages: {
+                ...state.roomMessages,
+                [roomId]: [...existingList, newMessage],
+              },
+              rooms: appendRoomMessage(
+                state.rooms,
+                roomMsg,
+                state.activeRoomId,
+              ),
+            };
+          }
+
+          const updatedList = existingList.map((msg, idx) =>
+            idx === existingIndex
+              ? {
+                  ...msg,
+                  display_bubbles: [content.slice(0, 280) || "..."],
+                  canonical_text: content,
+                  isStreaming: !is_done,
+                }
+              : msg,
+          );
+
+          return {
+            roomWaveIds: { ...state.roomWaveIds, [roomId]: wave_id },
+            roomMessages: {
+              ...state.roomMessages,
+              [roomId]: updatedList,
+            },
+            rooms: updateRoomMessage(state.rooms, roomId, message_id, (curr) => ({
+              ...curr,
+              content,
+              isStreaming: !is_done,
+            })),
+          };
+        });
+        return;
+      }
+
+      case "board.state": {
+        const {
+          is_processing,
+          current_rebuttal_round,
+          max_rebuttal_rounds,
+          active_speakers,
+          agenda,
+        } = event.payload;
+
+        set((state) => ({
+          rooms: updateSingleRoom(state.rooms, roomId, (room) => ({
+            ...room,
+            isProcessing: is_processing,
+            currentRebuttalRound: current_rebuttal_round,
+            maxRebuttalRounds: max_rebuttal_rounds,
+            activeSpeakers: active_speakers as RoleId[],
+            agenda: agenda !== undefined ? agenda : room.agenda,
+            abortController: is_processing ? room.abortController : null,
+          })),
+        }));
+        return;
+      }
+
       case "message.reaction": {
         const { target_message_id, speaker_id, emoji } = event.payload;
-        set((state) => ({
-          messages: state.messages.map((msg) => {
+        set((state) => {
+          const list = (state.roomMessages[roomId] ?? []).map((msg) => {
             if (msg.id !== target_message_id) {
               return msg;
             }
@@ -415,35 +897,53 @@ export const useChatStore = create<ChatState>((set, get) => ({
                 },
               ],
             };
-          }),
-        }));
+          });
+          return {
+            roomMessages: { ...state.roomMessages, [roomId]: list },
+          };
+        });
         return;
       }
 
       case "turn.cancelled": {
         const { wave_id } = event.payload;
         set((state) => ({
-          typingSpeakers: [],
-          activeWaveId: state.activeWaveId === wave_id ? null : state.activeWaveId,
+          roomTyping: { ...state.roomTyping, [roomId]: [] },
+          roomWaveIds: {
+            ...state.roomWaveIds,
+            [roomId]:
+              state.roomWaveIds[roomId] === wave_id
+                ? null
+                : state.roomWaveIds[roomId] ?? null,
+          },
+          rooms: updateSingleRoom(state.rooms, roomId, (room) => ({
+            ...room,
+            isProcessing: false,
+            activeSpeakers: [],
+            abortController: null,
+          })),
         }));
       }
     }
   },
 
   reset: () => {
-    wsClientInstance?.disconnect();
+    for (const client of wsClients.values()) {
+      client.disconnect();
+    }
+    wsClients.clear();
     set({
-      roomId: null,
-      messages: [],
-      nextCursor: null,
-      hasMore: false,
-      isLoadingHistory: false,
-      isLoadingMore: false,
-      typingSpeakers: [],
-      connectionStatus: "disconnected",
+      rooms: {},
+      roomOrder: [],
+      activeRoomId: null,
+      roomMessages: {},
+      roomCursors: {},
+      roomTyping: {},
+      roomWaveIds: {},
+      roomConnectionStatus: {},
       replyTarget: null,
-      activeWaveId: null,
       error: null,
+      isGeneratingMinutes: {},
     });
   },
 }));

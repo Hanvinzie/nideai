@@ -216,6 +216,12 @@ export function MessageBubble({
             {/* Message text */}
             <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
               {text}
+              {message.isStreaming && (
+                <span
+                  aria-label="Sedang mengetik"
+                  className="ml-1 inline-block h-3.5 w-1.5 animate-pulse rounded-xs bg-current align-middle opacity-70"
+                />
+              )}
             </p>
 
             {/* Google Maps PlaceCard */}
