@@ -76,7 +76,11 @@ export function RoomListSidebar({
       } h-full shrink-0 flex-col overflow-hidden border-r border-zinc-200 bg-white md:w-80 lg:w-96 dark:border-zinc-800 dark:bg-zinc-950`}
     >
       {/* WA / WA Web top bar */}
-      <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-zinc-200 px-3 md:h-16 dark:border-zinc-800">
+      <div className="flex h-14 shrink-0 items-center justify-between border-b border-zinc-200 px-4 md:h-16 dark:border-zinc-800">
+        <h1 className="truncate text-base font-bold tracking-tight text-zinc-900 dark:text-zinc-100">
+          Nideai
+        </h1>
+
         <button
           type="button"
           onClick={onOpenSettings}
@@ -86,10 +90,6 @@ export function RoomListSidebar({
         >
           <Settings className="h-4 w-4" aria-hidden="true" />
         </button>
-
-        <h1 className="truncate text-base font-bold tracking-tight text-zinc-900 dark:text-zinc-100">
-          Nideai
-        </h1>
       </div>
 
       {/* Room items */}
