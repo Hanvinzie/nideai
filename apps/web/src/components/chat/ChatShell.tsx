@@ -5,9 +5,9 @@ import { ShieldCheck, WifiOff } from "lucide-react";
 import { useMobileViewport } from "@/hooks/useMobileViewport";
 import { useAuthStore } from "@/stores/auth.store";
 import { useChatStore } from "@/stores/chat.store";
-import { ChairmanControlsBar } from "./ChairmanControlsBar";
 import { ChatComposer } from "./ChatComposer";
 import { ChatHeader } from "./ChatHeader";
+import { FloatingMinutesButton } from "./FloatingMinutesButton";
 import { GroupInfoDrawer } from "./GroupInfoDrawer";
 import { MessageList } from "./MessageList";
 import {
@@ -50,8 +50,6 @@ export function ChatShell() {
     disconnectAllRooms,
     loadMoreMessages,
     sendMessage,
-    updateAgenda,
-    stopBoardRoom,
     requestMinutes,
     setReplyTarget,
     syncLocation,
@@ -199,10 +197,10 @@ export function ChatShell() {
 
   const bannerText =
     connectionStatus === "connecting"
-      ? "Menghubungkan ke ruang obrolan..."
+      ? "Menghubungkan..."
       : connectionStatus === "reconnecting"
-        ? "Koneksi terputus, menyambung ulang..."
-        : "Offline — memeriksa koneksi...";
+        ? "Menyambung ulang..."
+        : "Offline";
 
   const isGuest = user?.account_type === "guest";
   const currentUserId = isBoardRoom ? "chairman" : user?.id ?? "";
@@ -220,7 +218,6 @@ export function ChatShell() {
         rooms={rooms}
         roomOrder={roomOrder}
         activeRoomId={activeRoomId}
-        personas={tongkronganPersonas}
         onSelectRoom={(roomId) => selectRoom(roomId)}
         onOpenSettings={handleOpenDrawer}
       />
@@ -245,20 +242,6 @@ export function ChatShell() {
               onOpenInfo={handleOpenDrawer}
             />
 
-            {/* Chairman Controls Bar — ONLY visible in Board Meeting room */}
-            {isBoardRoom && (
-              <ChairmanControlsBar
-                agenda={activeRoom.agenda}
-                isProcessing={activeRoom.isProcessing}
-                currentRebuttalRound={activeRoom.currentRebuttalRound}
-                maxRebuttalRounds={activeRoom.maxRebuttalRounds}
-                isGeneratingMinutes={Boolean(isGeneratingMinutes[activeRoom.roomId])}
-                onSaveAgenda={(agenda) => updateAgenda(activeRoom.roomId, agenda)}
-                onStop={() => stopBoardRoom(activeRoom.roomId)}
-                onGenerateMinutes={() => requestMinutes(activeRoom.roomId)}
-              />
-            )}
-
             {/* Thin WS status banner */}
             {showConnectionBanner && (
               <div
@@ -275,7 +258,7 @@ export function ChatShell() {
             {isGuest && (
               <div className="flex min-w-0 shrink-0 items-center justify-between gap-2 border-b border-zinc-200 bg-white px-3 py-1.5 text-[11.5px] lg:px-6 xl:px-10 dark:border-zinc-800 dark:bg-zinc-900/70">
                 <span className="min-w-0 truncate text-zinc-600 dark:text-zinc-300">
-                  Mode tamu aktif — riwayat chat belum tersimpan permanen.
+                  Mode tamu
                 </span>
                 <button
                   type="button"
@@ -298,8 +281,15 @@ export function ChatShell() {
               </div>
             )}
 
-            {/* Message area + floating WhatsApp iOS composer overlay */}
+            {/* Message area + floating Notulen & composer overlays */}
             <div className="relative flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden">
+              {isBoardRoom && (
+                <FloatingMinutesButton
+                  isGenerating={Boolean(isGeneratingMinutes[activeRoom.roomId])}
+                  onGenerateMinutes={() => requestMinutes(activeRoom.roomId)}
+                />
+              )}
+
               <MessageList
                 key={activeRoom.roomId}
                 roomType={activeRoom.type}
@@ -334,12 +324,9 @@ export function ChatShell() {
             </div>
           </>
         ) : (
-          <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center text-zinc-500 dark:text-zinc-400">
-            <p className="text-sm font-semibold text-zinc-700 dark:text-zinc-200">
-              Pilih ruang percakapan
-            </p>
-            <p className="max-w-xs text-xs">
-              Pilih Board Meeting atau Grup Tongkrongan di panel kiri untuk mulai berdiskusi.
+          <div className="flex h-full flex-col items-center justify-center px-6 text-center text-zinc-500 dark:text-zinc-400">
+            <p className="text-sm font-medium text-zinc-600 dark:text-zinc-300">
+              Pilih obrolan
             </p>
           </div>
         )}

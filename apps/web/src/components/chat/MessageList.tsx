@@ -370,16 +370,16 @@ export function MessageList({
 
         {/* Empty state */}
         {!isLoadingHistory && messages.length === 0 && (
-          <div className="flex h-full flex-col items-center justify-center gap-2 py-12 text-center">
+          <div className="flex h-full flex-col items-center justify-center gap-1.5 py-12 text-center">
             <p className="text-sm font-semibold text-zinc-700 dark:text-zinc-200">
               {roomType === "board_meeting"
-                ? "Ruang Board Meeting siap dimulai"
-                : "Grup Tongkrongan siap dipakai"}
+                ? "Board Meeting"
+                : "Grup Tongkrongan"}
             </p>
-            <p className="max-w-xs text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
+            <p className="max-w-xs text-xs text-zinc-500 dark:text-zinc-400">
               {roomType === "board_meeting"
-                ? "Tetapkan agenda di atas atau sampaikan topik keputusan. Para eksekutif AI akan memberi analisis kritis dan Moderator akan mengarahkan kembali ke Anda sebagai Chairman."
-                : "Lempar topik apa saja — curhat, debat karier, atau tanya rekomendasi makan enak di sekitar kamu."}
+                ? "Kirim topik untuk mulai diskusi."
+                : "Kirim pesan untuk mulai ngobrol."}
             </p>
           </div>
         )}

@@ -813,6 +813,23 @@ export async function runBoardCycle(
   }
 }
 
+export function isChairmanConcludingMessage(text: string): boolean {
+  const cleaned = text.trim();
+  if (!cleaned) {
+    return false;
+  }
+  if (
+    /^(?:stop|cukup|sudahi|veto|batal|tutup(?:\s+rapat)?|selesai|oke\s+fix|deal)[.!\s]*$/i.test(
+      cleaned,
+    )
+  ) {
+    return true;
+  }
+  return /\b(?:saya\s+putuskan|chairman\s+putuskan|keputusan\s+akhir|sudahi\s+pembahasan|hentikan\s+diskusi|cukup\s+sampai\s+sini|tutup\s+rapat|saya\s+veto)\b/i.test(
+    cleaned,
+  );
+}
+
 export function stopBoardCycle(roomId: string): boolean {
   const room = boardRooms.get(roomId);
   if (!room || !room.abortController) {

@@ -5,6 +5,7 @@ import {
   BOARD_INTER_SPEAKER_DELAY_MS,
   BOARD_PRE_MODERATOR_DELAY_MS,
   getOrCreateBoardRoom,
+  isChairmanConcludingMessage,
   normalizeSelectedSpeakers,
   removeBoardRoomRuntime,
   runBoardCycle,
@@ -64,6 +65,17 @@ describe("boardOrchestrator plain chat sanitizer", () => {
     assert.equal(/hak\s+veto\s*:/i.test(cleaned), false);
     assert.match(cleaned, /Sebastian/);
     assert.match(cleaned, /Chairman/);
+  });
+
+  it("detects automatic Chairman veto/concluding messages without catching normal questions", () => {
+    assert.equal(isChairmanConcludingMessage("stop"), true);
+    assert.equal(isChairmanConcludingMessage("cukup sampai sini"), true);
+    assert.equal(isChairmanConcludingMessage("saya putuskan pilih opsi A"), true);
+    assert.equal(isChairmanConcludingMessage("tutup rapat"), true);
+    assert.equal(
+      isChairmanConcludingMessage("Kalau laptop A vs B mana yang lebih awet?"),
+      false,
+    );
   });
 });
 

@@ -46,7 +46,6 @@ export function GroupInfoPanelContent({
   authMode,
   locationEnabled,
   isSyncingLocation,
-  lastLocationGeohash,
   onToggleLocation,
   isAuthenticating,
   authError,
@@ -105,17 +104,10 @@ export function GroupInfoPanelContent({
               )}
             </div>
             <div className="min-w-0 flex-1">
-              <p className="truncate text-xs font-semibold">Berbagi Lokasi Pasif</p>
+              <p className="truncate text-xs font-semibold">Lokasi</p>
               <p className="mt-0.5 break-words text-[11.5px] leading-snug text-zinc-600 dark:text-zinc-400">
-                {locationEnabled
-                  ? `Aktif${lastLocationGeohash ? ` (area ${lastLocationGeohash})` : ""}`
-                  : "Nonaktif — nyalakan agar rekomendasi makan lebih relevan"}
+                {locationEnabled ? "Aktif" : "Nonaktif"}
               </p>
-              {locationEnabled && (
-                <p className="mt-1 text-[10.5px] text-zinc-500/90 dark:text-zinc-400/80">
-                  Data cuaca: BMKG
-                </p>
-              )}
             </div>
           </div>
 
@@ -181,9 +173,11 @@ export function GroupInfoPanelContent({
                       </span>
                     )}
                   </div>
-                  <p className="mt-0.5 truncate text-[11.5px] font-medium text-zinc-700 dark:text-zinc-300">
-                    {persona.roleLabel}
-                  </p>
+                  {!persona.displayName.includes(" - ") && (
+                    <p className="mt-0.5 truncate text-[11.5px] font-medium text-zinc-700 dark:text-zinc-300">
+                      {persona.roleLabel}
+                    </p>
+                  )}
                   <p className="mt-0.5 break-words text-[11.5px] leading-snug text-zinc-500 dark:text-zinc-400">
                     {persona.bio}
                   </p>
@@ -210,8 +204,7 @@ export function GroupInfoPanelContent({
             </h3>
           </div>
           <p className="mb-3 text-[11.5px] leading-snug text-zinc-600 dark:text-zinc-300">
-            Ubah sesi tamu menjadi akun permanen agar seluruh riwayat obrolan
-            tetap tersimpan aman.
+            Simpan riwayat obrolan secara permanen.
           </p>
 
           <form onSubmit={handleClaimSubmit} className="space-y-2.5">
@@ -354,7 +347,7 @@ export function GroupInfoDrawer({
           <div className="min-w-0 flex-1">
             <h2 className="truncate text-sm font-semibold">Info Grup</h2>
             <p className="truncate text-[11.5px] text-zinc-500 dark:text-zinc-400">
-              {panelProps.roomTitle ?? "Grup Tongkrongan"} · {panelProps.personas.length} anggota AI
+              {panelProps.roomTitle ?? "Grup Tongkrongan"} · {panelProps.personas.length} anggota
             </p>
           </div>
           <button

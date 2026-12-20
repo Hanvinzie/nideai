@@ -15,6 +15,7 @@ import { redis } from "../../lib/redis.js";
 import {
   appendBoardMessage,
   hydrateBoardRoomFromDb,
+  isChairmanConcludingMessage,
   runBoardCycle,
   stopBoardCycle,
 } from "../../services/boardOrchestrator.js";
@@ -253,6 +254,9 @@ export function registerWsGateway(
             }
 
             if (session.roomType === "board_meeting") {
+              // Automatic Chairman veto: immediately abort any ongoing AI discussion
+              stopBoardCycle(session.roomId);
+
               const userMessage = await prisma.message.create({
                 data: {
                   roomId: session.roomId,
@@ -296,7 +300,10 @@ export function registerWsGateway(
                 isStreaming: false,
               });
 
-              void runBoardCycle(session.roomId);
+              // If Chairman is explicitly stopping/concluding, do not launch another rebuttal round
+              if (!isChairmanConcludingMessage(text)) {
+                void runBoardCycle(session.roomId);
+              }
               return;
             }
 

@@ -95,13 +95,25 @@ function getClientTimezone(): string {
   }
 }
 
+const BOARD_SHORT_ROLES: Record<string, string> = {
+  moderator: "Moderator",
+  ceo: "CEO",
+  cmo: "CMO",
+  cto: "CTO",
+  cfo: "CFO",
+  ciso: "CISO",
+  coo: "COO",
+  secretary: "Sekretaris",
+};
+
 function resolveSenderName(senderId: string, senderType: "user" | "ai"): string {
   if (senderType === "user" || senderId === "chairman") {
     return BOARD_CHAIRMAN.name;
   }
   const boardPersona = BOARD_PERSONAS[senderId as keyof typeof BOARD_PERSONAS];
   if (boardPersona) {
-    return boardPersona.name;
+    const shortRole = BOARD_SHORT_ROLES[senderId];
+    return shortRole ? `${boardPersona.name} - ${shortRole}` : boardPersona.name;
   }
   return senderId.replace(/^ai_/, "");
 }
@@ -453,8 +465,24 @@ export const useChatStore = create<ChatState>((set, get) => ({
       timezone: getClientTimezone(),
     });
 
+    const isConcluding =
+      room.type === "board_meeting" &&
+      (/^(?:stop|cukup|sudahi|veto|batal|tutup(?:\s+rapat)?|selesai|oke\s+fix|deal)[.!\s]*$/i.test(
+        text,
+      ) ||
+        /\b(?:saya\s+putuskan|chairman\s+putuskan|keputusan\s+akhir|sudahi\s+pembahasan|hentikan\s+diskusi|cukup\s+sampai\s+sini|tutup\s+rapat|saya\s+veto)\b/i.test(
+          text,
+        ));
+
+    // Automatic Chairman veto: abort any ongoing AI discussion immediately on interrupt
+    if (room.type === "board_meeting" && room.abortController) {
+      room.abortController.abort();
+    }
+
     const controller =
-      room.type === "board_meeting" && sent ? new AbortController() : null;
+      room.type === "board_meeting" && sent && !isConcluding
+        ? new AbortController()
+        : null;
 
     set((state) => {
       const nextMsg: ChatMessageItem = {
@@ -472,10 +500,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
           roomId,
           (curr) => ({
             ...curr,
-            ...(controller
+            ...(room.type === "board_meeting"
               ? {
-                  isProcessing: true,
+                  isProcessing: Boolean(controller),
                   currentRebuttalRound: 0,
+                  activeSpeakers: [],
                   abortController: controller,
                 }
               : {}),
@@ -804,7 +833,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
               id: message_id,
               roomId,
               senderId: speaker_id,
-              senderName: speaker_name,
+              senderName: resolveSenderName(speaker_id, "ai") || speaker_name,
               content,
               timestamp: new Date(created_at).getTime(),
               isStreaming: !is_done,

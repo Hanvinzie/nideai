@@ -2,13 +2,11 @@
 
 import { Briefcase, MessageCircle, Settings } from "lucide-react";
 import type { RoomsStateMap, RoomState } from "@/types/chat";
-import type { PersonaVisual } from "./persona-meta";
 
 type RoomListSidebarProps = {
   rooms: RoomsStateMap;
   roomOrder: readonly string[];
   activeRoomId: string | null;
-  personas: readonly PersonaVisual[];
   onSelectRoom: (roomId: string) => void;
   onOpenSettings: () => void;
 };
@@ -48,10 +46,7 @@ function formatRoomPreview(room: RoomState): { text: string; isActive: boolean }
   const lastMsg = room.messages[room.messages.length - 1];
   if (!lastMsg || !lastMsg.content.trim()) {
     return {
-      text:
-        room.type === "board_meeting"
-          ? room.agenda.trim() || "Siap memulai rapat dewan"
-          : "Mulai obrolan santai...",
+      text: room.type === "board_meeting" ? "Mulai diskusi" : "Mulai obrolan",
       isActive: false,
     };
   }
@@ -70,33 +65,27 @@ export function RoomListSidebar({
   rooms,
   roomOrder,
   activeRoomId,
-  personas,
   onSelectRoom,
   onOpenSettings,
 }: RoomListSidebarProps) {
   return (
     <aside
-      aria-label="Daftar Ruang Chat"
+      aria-label="Daftar Chat"
       className={`${
         activeRoomId ? "hidden md:flex" : "flex w-full"
       } h-full shrink-0 flex-col overflow-hidden border-r border-zinc-200 bg-white md:w-80 lg:w-96 dark:border-zinc-800 dark:bg-zinc-950`}
     >
       {/* WA / WA Web top bar */}
       <div className="flex h-14 shrink-0 items-center justify-between border-b border-zinc-200 px-4 md:h-16 dark:border-zinc-800">
-        <div className="min-w-0">
-          <h1 className="truncate text-base font-bold tracking-tight text-zinc-900 dark:text-zinc-100">
-            Nideai
-          </h1>
-          <p className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
-            Board Meeting & Tongkrongan paralel
-          </p>
-        </div>
+        <h1 className="truncate text-base font-bold tracking-tight text-zinc-900 dark:text-zinc-100">
+          Nideai
+        </h1>
 
         <button
           type="button"
           onClick={onOpenSettings}
-          aria-label="Pengaturan & Info Grup"
-          title="Pengaturan & Info Grup"
+          aria-label="Info"
+          title="Info"
           className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
         >
           <Settings className="h-4 w-4" aria-hidden="true" />
@@ -107,7 +96,7 @@ export function RoomListSidebar({
       <nav className="chat-scroll min-h-0 flex-1 overflow-y-auto">
         {roomOrder.length === 0 ? (
           <div className="px-4 py-8 text-center text-xs text-zinc-500 dark:text-zinc-400">
-            Memuat daftar ruang...
+            Memuat...
           </div>
         ) : (
           <ul className="divide-y divide-zinc-100 dark:divide-zinc-900">
@@ -193,22 +182,6 @@ export function RoomListSidebar({
           </ul>
         )}
       </nav>
-
-      {/* Footer quick status */}
-      <div className="flex shrink-0 items-center justify-between border-t border-zinc-200 bg-zinc-50/70 px-4 py-2.5 text-[11px] text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900/40 dark:text-zinc-400">
-        <div className="flex -space-x-1.5" aria-hidden="true">
-          {personas.slice(0, 5).map((p) => (
-            <span
-              key={p.id}
-              className="flex h-5 w-5 items-center justify-center rounded-full border border-white text-[9px] font-bold text-zinc-950 dark:border-zinc-950"
-              style={{ backgroundColor: p.accentColor }}
-            >
-              {p.initial}
-            </span>
-          ))}
-        </div>
-        <span className="truncate">Board (8 AI) · Tongkrongan (5 AI)</span>
-      </div>
     </aside>
   );
 }

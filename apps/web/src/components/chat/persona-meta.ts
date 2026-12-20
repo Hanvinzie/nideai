@@ -78,10 +78,26 @@ export function resolvePersonaVisuals(
   }));
 }
 
+const BOARD_SHORT_ROLE_LABELS: Record<string, string> = {
+  moderator: "Moderator",
+  ceo: "CEO",
+  cmo: "CMO",
+  cto: "CTO",
+  cfo: "CFO",
+  ciso: "CISO",
+  coo: "COO",
+  secretary: "Sekretaris",
+};
+
+export function formatBoardDisplayName(id: string, name: string): string {
+  const shortRole = BOARD_SHORT_ROLE_LABELS[id];
+  return shortRole ? `${name} - ${shortRole}` : name;
+}
+
 export const BOARD_PERSONA_VISUALS: readonly PersonaVisual[] = [
   ...BOARD_PERSONA_LIST.map((p) => ({
     id: p.id as AnySpeakerId,
-    displayName: p.name,
+    displayName: formatBoardDisplayName(p.id, p.name),
     roleLabel: p.roleTitle,
     accentColor: p.accentColor,
     bio: p.focus,
