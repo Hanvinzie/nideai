@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  BOARD_INITIAL_READ_DELAY_MS,
+  BOARD_INTER_SPEAKER_DELAY_MS,
+  BOARD_PRE_MODERATOR_DELAY_MS,
   getOrCreateBoardRoom,
   normalizeSelectedSpeakers,
   removeBoardRoomRuntime,
   runBoardCycle,
+  sanitizeBoardChatText,
   selectRelevantSpeakers,
   stopBoardCycle,
   type BoardMessage,
@@ -45,8 +49,26 @@ describe("boardOrchestrator relevance scoring", () => {
   });
 });
 
+describe("boardOrchestrator plain chat sanitizer", () => {
+  it("strips bold/italic markers, headings, bullets, and explicit control headers", () => {
+    const raw = [
+      "### Agenda: Beli Laptop",
+      "**Hak Veto:** Keputusan ada di Chairman.",
+      "- Menurut *Sebastian*, spesifikasi **16 GB** sudah cukup.",
+    ].join("\n");
+
+    const cleaned = sanitizeBoardChatText(raw);
+    assert.equal(cleaned.includes("*"), false);
+    assert.equal(cleaned.includes("#"), false);
+    assert.equal(/agenda\s*:/i.test(cleaned), false);
+    assert.equal(/hak\s+veto\s*:/i.test(cleaned), false);
+    assert.match(cleaned, /Sebastian/);
+    assert.match(cleaned, /Chairman/);
+  });
+});
+
 describe("boardOrchestrator autonomous rebuttal loop", () => {
-  it("runs 1-2 initial speakers -> max 2 rebuttal rounds -> moderator closing", async () => {
+  it("runs 1-2 initial speakers -> max 2 rebuttal rounds -> moderator closing with pacing delays", async () => {
     const roomId = "test-board-room-1";
     removeBoardRoomRuntime(roomId);
     const room = getOrCreateBoardRoom(roomId);
@@ -54,6 +76,7 @@ describe("boardOrchestrator autonomous rebuttal loop", () => {
 
     const persisted: BoardMessage[] = [];
     const selectorCalls: string[] = [];
+    const delays: number[] = [];
 
     const mockSelect = async (
       _agenda: string,
@@ -72,10 +95,13 @@ describe("boardOrchestrator autonomous rebuttal loop", () => {
 
     await runBoardCycle(roomId, {
       selectSpeakersFn: mockSelect as unknown as typeof selectRelevantSpeakers,
+      sleepFn: async (ms) => {
+        delays.push(ms);
+      },
       streamClient: {
         async streamText({ onChunk }) {
-          onChunk("Pendapat singkat.");
-          return "Pendapat singkat.";
+          onChunk("**Pendapat** singkat.");
+          return "**Pendapat** singkat.";
         },
       },
       persistMessage: async (msg) => {
@@ -87,6 +113,14 @@ describe("boardOrchestrator autonomous rebuttal loop", () => {
       persisted.map((m) => m.senderId),
       ["cto", "cfo", "coo", "cmo", "moderator"],
     );
+    assert.equal(persisted[0]?.content, "Pendapat singkat.");
+    assert.deepEqual(delays, [
+      BOARD_INITIAL_READ_DELAY_MS,
+      BOARD_INTER_SPEAKER_DELAY_MS,
+      BOARD_INTER_SPEAKER_DELAY_MS,
+      BOARD_INTER_SPEAKER_DELAY_MS,
+      BOARD_PRE_MODERATOR_DELAY_MS,
+    ]);
     assert.equal(room.currentRebuttalRound, 2);
     assert.equal(room.isProcessing, false);
     assert.equal(room.abortController, null);
@@ -104,6 +138,7 @@ describe("boardOrchestrator autonomous rebuttal loop", () => {
     await runBoardCycle(roomId, {
       selectSpeakersFn: (async (_a: string, _h: BoardMessage[], mode: "initial" | "rebuttal") =>
         mode === "initial" ? ["ciso"] : []) as unknown as typeof selectRelevantSpeakers,
+      sleepFn: async () => undefined,
       streamClient: {
         async streamText({ onChunk }) {
           onChunk("Analisis keamanan.");
@@ -135,6 +170,7 @@ describe("boardOrchestrator autonomous rebuttal loop", () => {
     await runBoardCycle(roomId, {
       selectSpeakersFn: (async (_a: string, _h: BoardMessage[], mode: "initial" | "rebuttal") =>
         mode === "initial" ? ["cto", "cfo"] : ["coo"]) as unknown as typeof selectRelevantSpeakers,
+      sleepFn: async () => undefined,
       streamClient: {
         async streamText({ signal, onChunk }) {
           onChunk("Setengah jalan");

@@ -63,8 +63,60 @@ export interface BoardLlmStreamClient {
 
 export const BOARD_MEETING_ROOM_TITLE = "Board Meeting";
 export const DEFAULT_MAX_REBUTTAL_ROUNDS = 2;
+export const BOARD_INITIAL_READ_DELAY_MS = 1200;
+export const BOARD_INTER_SPEAKER_DELAY_MS = 2800;
+export const BOARD_PRE_MODERATOR_DELAY_MS = 2400;
 const BOARD_AGENDA_REDIS_PREFIX = "board:agenda:";
 const VALID_SELECTABLE_SET = new Set<string>(BOARD_SELECTABLE_ROLE_IDS);
+
+function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal.aborted) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/**
+ * Strips markdown bold/italic markers, headings, and explicit control headers
+ * so normal board meeting replies read like plain natural chat text.
+ */
+export function sanitizeBoardChatText(raw: string): string {
+  return raw
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((line) =>
+      line
+        // Remove leading markdown headings (#, ##, ###)
+        .replace(/^\s*#{1,6}\s+/, "")
+        // Remove explicit control/meta headers at start of line (supports **Label:** and **Label**:)
+        .replace(
+          /^\s*[*_]{0,2}(?:agenda(?:\s+rapat)?|hak\s+veto|veto\s*\/\s*stop|stop|ringkasan|keputusan)\s*[*_]{0,2}\s*:\s*[*_]{0,2}\s*/i,
+          "",
+        )
+        // Strip leading markdown bullet symbols
+        .replace(/^\s*[-*•]\s+/, ""),
+    )
+    .join("\n")
+    // Strip markdown bold/italic emphasis markers and stray asterisks
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/\*([^*\n]+)\*/g, "$1")
+    .replace(/(^|[\s(])_([^_\n]+)_(?=[\s).,!?;:]|$)/g, "$1$2")
+    .replace(/\*/g, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+}
 
 const INITIAL_SPEAKER_SYSTEM_PROMPT =
   "Analisis pesan terbaru Chairman/agenda rapat. Pilih MINIMAL 1 dan MAKSIMAL 2 peran yang PALING relevan untuk memberi pendapat awal dari daftar: ['ceo', 'cmo', 'cto', 'cfo', 'ciso', 'coo', 'secretary']. Jika Chairman meminta rangkuman/penilaian general, wajib sertakan 'ceo'. Jika Chairman meminta notulen, wajib sertakan 'secretary'. Kembalikan HANYA array JSON berisi 1-2 ID peran.";
@@ -436,6 +488,7 @@ export type BoardCycleDeps = {
   model?: string;
   persistMessage?: (msg: BoardMessage) => Promise<void>;
   selectSpeakersFn?: typeof selectRelevantSpeakers;
+  sleepFn?: (ms: number, signal: AbortSignal) => Promise<void>;
 };
 
 async function defaultPersistBoardMessage(msg: BoardMessage): Promise<void> {
@@ -468,11 +521,13 @@ async function generateSingleAiTurn(
   internalDirective: string,
   signal: AbortSignal,
   deps: BoardCycleDeps = {},
+  options: { preserveMarkdown?: boolean } = {},
 ): Promise<BoardMessage | null> {
   if (signal.aborted) {
     return null;
   }
 
+  const preserveMarkdown = options.preserveMarkdown ?? false;
   const room = getOrCreateBoardRoom(roomId);
   const persona = getBoardPersona(speakerId);
   const waveId = room.activeWaveId ?? `board_${roomId}`;
@@ -498,18 +553,22 @@ async function generateSingleAiTurn(
   const model = deps.model ?? env.GEMINI_MODEL;
   const persistMessage = deps.persistMessage ?? defaultPersistBoardMessage;
 
+  const styleReminder = preserveMarkdown
+    ? `Sebut dirimu sendiri sebagai ${persona.name} dan panggil user sebagai Chairman.`
+    : `Tulis seperti chat teks biasa yang singkat (1-2 kalimat, bahasa Indonesia sederhana & profesional), tanpa tanda * atau ** atau # dan tanpa label seperti Agenda/Hak Veto/Stop. Sebut dirimu sendiri sebagai ${persona.name} dan panggil user sebagai Chairman.`;
+
   const userPrompt = [
-    `Agenda Rapat: ${room.agenda.trim() || "(Belum ditetapkan — ikuti pesan terbaru Chairman)"}`,
+    `Topik diskusi saat ini: ${room.agenda.trim() || "(Ikuti pesan terbaru Chairman)"}`,
     "",
-    "Peserta Board Meeting:",
+    "Peserta rapat:",
     Object.values(BOARD_PERSONAS)
       .map((p) => `- ${p.name} (${p.id}): ${p.roleTitle}`)
       .join("\n"),
     "",
-    "Riwayat Diskusi:",
+    "Riwayat obrolan:",
     formatHistoryForPrompt(room.messages, 14),
     "",
-    `Instruksi Internal untuk ${persona.name} (${persona.id}): ${internalDirective}`,
+    `Arahan untuk ${persona.name}: ${internalDirective} ${styleReminder}`,
   ].join("\n");
 
   let accumulated = "";
@@ -529,6 +588,9 @@ async function generateSingleAiTurn(
           return;
         }
         streamingContent += delta;
+        const previewContent = preserveMarkdown
+          ? streamingContent
+          : sanitizeBoardChatText(streamingContent);
         room.emit({
           type: "message.chunk",
           payload: {
@@ -536,8 +598,8 @@ async function generateSingleAiTurn(
             message_id: messageId,
             speaker_id: speakerId,
             speaker_name: persona.name,
-            delta,
-            content: streamingContent,
+            delta: preserveMarkdown ? delta : delta.replace(/\*/g, ""),
+            content: previewContent,
             is_done: false,
             created_at: createdAtIso,
           },
@@ -564,7 +626,9 @@ async function generateSingleAiTurn(
     return null;
   }
 
-  const finalText = accumulated.trim();
+  const finalText = preserveMarkdown
+    ? accumulated.trim()
+    : sanitizeBoardChatText(accumulated);
   if (!finalText) {
     return null;
   }
@@ -614,6 +678,7 @@ export async function runBoardCycle(
   const { signal } = controller;
   const waveId = `board_${randomUUID()}`;
   const selectSpeakers = deps.selectSpeakersFn ?? selectRelevantSpeakers;
+  const sleep = deps.sleepFn ?? abortableSleep;
 
   room.isProcessing = true;
   room.currentRebuttalRound = 0;
@@ -623,8 +688,15 @@ export async function runBoardCycle(
   emitBoardState(room);
 
   let lastSpeakerId: BoardRoleId | undefined;
+  let emittedAnyTurn = false;
 
   try {
+    // Brief natural reading pause before the first AI replies
+    await sleep(BOARD_INITIAL_READ_DELAY_MS, signal);
+    if (signal.aborted) {
+      return;
+    }
+
     // TAHAP 1 — Pendapat Awal (1–2 AI)
     const initialSpeakers = await selectSpeakers(
       room.agenda,
@@ -645,15 +717,22 @@ export async function runBoardCycle(
       if (speakerId === "moderator") {
         continue;
       }
+      if (emittedAnyTurn) {
+        await sleep(BOARD_INTER_SPEAKER_DELAY_MS, signal);
+        if (signal.aborted) {
+          break;
+        }
+      }
       const turn = await generateSingleAiTurn(
         roomId,
         speakerId,
-        "Berikan pendapat awalmu sesuai bidangmu.",
+        "Sampaikan pendapat awalmu secara singkat dan langsung ke inti.",
         signal,
         deps,
       );
       if (turn) {
         lastSpeakerId = speakerId;
+        emittedAnyTurn = true;
       }
     }
 
@@ -686,15 +765,22 @@ export async function runBoardCycle(
         if (speakerId === "moderator") {
           continue;
         }
+        if (emittedAnyTurn) {
+          await sleep(BOARD_INTER_SPEAKER_DELAY_MS, signal);
+          if (signal.aborted) {
+            break;
+          }
+        }
         const turn = await generateSingleAiTurn(
           roomId,
           speakerId,
-          "Timpali, kritisi, atau lengkapi pendapat sebelumnya dari sudut pandang bidangmu secara ringkas.",
+          "Tanggapi atau lengkapi pendapat sebelumnya secara singkat dari sudut pandangmu.",
           signal,
           deps,
         );
         if (turn) {
           lastSpeakerId = speakerId;
+          emittedAnyTurn = true;
         }
       }
 
@@ -704,13 +790,18 @@ export async function runBoardCycle(
 
     // TAHAP 3 — Intervensi Moderator (Jonathan)
     if (!signal.aborted) {
-      await generateSingleAiTurn(
-        roomId,
-        "moderator",
-        "Putaran diskusi/timpalan untuk poin ini sudah selesai. Hentikan debat dengan sopan, simpulkan singkat posisi diskusi saat ini, lalu tanyakan arahan/keputusan ke Chairman atau tawarkan untuk lanjut ke poin agenda berikutnya.",
-        signal,
-        deps,
-      );
+      if (emittedAnyTurn) {
+        await sleep(BOARD_PRE_MODERATOR_DELAY_MS, signal);
+      }
+      if (!signal.aborted) {
+        await generateSingleAiTurn(
+          roomId,
+          "moderator",
+          "Diskusi singkat untuk poin ini sudah cukup. Simpulkan dengan kalimat biasa yang singkat tanpa header, lalu tanyakan keputusan atau arahan berikutnya kepada Chairman.",
+          signal,
+          deps,
+        );
+      }
     }
   } finally {
     if (room.abortController === controller) {
@@ -769,6 +860,7 @@ export async function generateBoardMinutes(
       minutesDirective,
       controller.signal,
       deps,
+      { preserveMarkdown: true },
     );
 
     if (msg) {
