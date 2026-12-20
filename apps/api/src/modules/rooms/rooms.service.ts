@@ -4,11 +4,16 @@ import {
   PlaceCardSchema,
   ReactionSpeakerSchema,
   type AuthMode,
+  type BoardAgendaResponse,
+  type BoardMinutesResponse,
+  type BoardStopResponse,
   type BootstrapResponse,
   type GetMessagesResponse,
   type Message,
   type PlaceCard,
   type Reaction,
+  type RoomSummary,
+  type RoomType,
 } from "@app/shared-contracts";
 import { AppError } from "../../app.js";
 import { env, type Env } from "../../config/env.js";
@@ -16,10 +21,26 @@ import { getPublicPersonas } from "../../config/personas.js";
 import { prisma as defaultPrisma } from "../../lib/prisma.js";
 import { redis as defaultRedis } from "../../lib/redis.js";
 import type { AuthContext } from "../../middleware/auth.js";
+import {
+  BOARD_MEETING_ROOM_TITLE,
+  DEFAULT_MAX_REBUTTAL_ROUNDS,
+  generateBoardMinutes,
+  getBoardRoomRuntime,
+  loadBoardAgenda,
+  removeBoardRoomRuntime,
+  setBoardAgenda,
+  stopBoardCycle,
+} from "../../services/boardOrchestrator.js";
 import { toUserPublic } from "../auth/index.js";
 import { maybeRunMaintenanceAsync } from "../maintenance/cleanup.service.js";
 
 const DEFAULT_ROOM_TITLE = "Grup Tongkrongan";
+
+export function inferRoomTypeFromTitle(title: string): RoomType {
+  return title.trim().toLowerCase() === BOARD_MEETING_ROOM_TITLE.toLowerCase()
+    ? "board_meeting"
+    : "tongkrongan";
+}
 
 function mapAuthMode(mode: Env["AUTH_MODE"]): AuthMode {
   switch (mode) {
@@ -128,23 +149,97 @@ export function createRoomsService(
   },
   redis: Pick<Redis, "del" | "connect"> & { status?: string } = defaultRedis,
 ) {
-  async function ensureDefaultRoom(userId: string): Promise<string> {
-    const existing = await prisma.room.findFirst({
+  async function ensureDefaultRooms(userId: string): Promise<RoomSummary[]> {
+    const existingRooms = await prisma.room.findMany({
       where: { userId },
       orderBy: [{ createdAt: "asc" }],
-      select: { id: true },
-    });
-    if (existing) {
-      return existing.id;
-    }
-    const created = await prisma.room.create({
-      data: {
-        userId,
-        title: DEFAULT_ROOM_TITLE,
+      select: {
+        id: true,
+        title: true,
+        lastMessageAt: true,
+        messages: {
+          orderBy: { createdAt: "desc" },
+          take: 1,
+          select: { canonicalText: true },
+        },
       },
-      select: { id: true },
     });
-    return created.id;
+
+    let tongkrongan = existingRooms.find(
+      (r) => inferRoomTypeFromTitle(r.title) === "tongkrongan",
+    );
+    let boardMeeting = existingRooms.find(
+      (r) => inferRoomTypeFromTitle(r.title) === "board_meeting",
+    );
+
+    if (!tongkrongan) {
+      const created = await prisma.room.create({
+        data: {
+          userId,
+          title: DEFAULT_ROOM_TITLE,
+        },
+        select: {
+          id: true,
+          title: true,
+          lastMessageAt: true,
+        },
+      });
+      tongkrongan = { ...created, messages: [] };
+    }
+
+    if (!boardMeeting) {
+      const created = await prisma.room.create({
+        data: {
+          userId,
+          title: BOARD_MEETING_ROOM_TITLE,
+        },
+        select: {
+          id: true,
+          title: true,
+          lastMessageAt: true,
+        },
+      });
+      boardMeeting = { ...created, messages: [] };
+    }
+
+    const boardAgenda = await loadBoardAgenda(boardMeeting.id);
+    const boardRuntime = getBoardRoomRuntime(boardMeeting.id);
+
+    const summaries: RoomSummary[] = [
+      {
+        id: boardMeeting.id,
+        name: BOARD_MEETING_ROOM_TITLE,
+        type: "board_meeting",
+        agenda: boardAgenda,
+        last_message_at: boardMeeting.lastMessageAt.toISOString(),
+        last_message_preview:
+          boardMeeting.messages[0]?.canonicalText.slice(0, 280) ?? null,
+        unread_count: 0,
+        current_rebuttal_round: boardRuntime?.currentRebuttalRound ?? 0,
+        max_rebuttal_rounds:
+          boardRuntime?.maxRebuttalRounds ?? DEFAULT_MAX_REBUTTAL_ROUNDS,
+      },
+      {
+        id: tongkrongan.id,
+        name: tongkrongan.title || DEFAULT_ROOM_TITLE,
+        type: "tongkrongan",
+        agenda: "",
+        last_message_at: tongkrongan.lastMessageAt.toISOString(),
+        last_message_preview:
+          tongkrongan.messages[0]?.canonicalText.slice(0, 280) ?? null,
+        unread_count: 0,
+        current_rebuttal_round: 0,
+        max_rebuttal_rounds: 0,
+      },
+    ];
+
+    return summaries;
+  }
+
+  async function ensureDefaultRoom(userId: string): Promise<string> {
+    const rooms = await ensureDefaultRooms(userId);
+    const tongkrongan = rooms.find((r) => r.type === "tongkrongan");
+    return tongkrongan?.id ?? rooms[0]!.id;
   }
 
   async function getBootstrap(auth: AuthContext | null): Promise<BootstrapResponse> {
@@ -160,6 +255,7 @@ export function createRoomsService(
       },
       user: null,
       default_room_id: null,
+      rooms: [],
       personas: getPublicPersonas(),
     };
 
@@ -175,12 +271,15 @@ export function createRoomsService(
       return baseResponse;
     }
 
-    const defaultRoomId = await ensureDefaultRoom(user.id);
+    const rooms = await ensureDefaultRooms(user.id);
+    const defaultRoomId =
+      rooms.find((r) => r.type === "tongkrongan")?.id ?? rooms[0]?.id ?? null;
 
     return {
       ...baseResponse,
       user: toUserPublic(user),
       default_room_id: defaultRoomId,
+      rooms,
     };
   }
 
@@ -280,10 +379,15 @@ export function createRoomsService(
       if (redis.status === "wait") {
         await redis.connect();
       }
-      await redis.del(`session:places:${room.id}`, `room:turn:${room.id}`);
+      await redis.del(
+        `session:places:${room.id}`,
+        `room:turn:${room.id}`,
+        `board:agenda:${room.id}`,
+      );
     } catch {
       // Best-effort Redis session cleanup
     }
+    removeBoardRoomRuntime(room.id);
 
     return {
       reset: true,
@@ -292,11 +396,75 @@ export function createRoomsService(
     };
   }
 
+  async function assertRoomOwnership(auth: AuthContext, roomId: string) {
+    const room = await prisma.room.findUnique({
+      where: { id: roomId },
+      select: { id: true, userId: true, title: true },
+    });
+    if (!room) {
+      throw new AppError(404, "NOT_FOUND", "Room not found");
+    }
+    if (room.userId !== auth.userId) {
+      throw new AppError(403, "FORBIDDEN", "You do not have access to this room");
+    }
+    return room;
+  }
+
+  async function updateBoardAgenda(
+    auth: AuthContext,
+    roomId: string,
+    agenda: string,
+  ): Promise<BoardAgendaResponse> {
+    const room = await assertRoomOwnership(auth, roomId);
+    const savedAgenda = await setBoardAgenda(room.id, agenda);
+    return {
+      room_id: room.id,
+      agenda: savedAgenda,
+    };
+  }
+
+  async function stopBoardRoom(
+    auth: AuthContext,
+    roomId: string,
+  ): Promise<BoardStopResponse> {
+    const room = await assertRoomOwnership(auth, roomId);
+    const stopped = stopBoardCycle(room.id);
+    return {
+      room_id: room.id,
+      stopped,
+    };
+  }
+
+  async function generateRoomMinutes(
+    auth: AuthContext,
+    roomId: string,
+  ): Promise<BoardMinutesResponse> {
+    const room = await assertRoomOwnership(auth, roomId);
+    if (inferRoomTypeFromTitle(room.title) !== "board_meeting") {
+      throw new AppError(
+        400,
+        "BAD_REQUEST",
+        "Minutes generation is only available for Board Meeting rooms",
+      );
+    }
+    const result = await generateBoardMinutes(room.id);
+    return {
+      room_id: room.id,
+      message_id: result.messageId,
+      markdown: result.markdown,
+      created_at: result.createdAt,
+    };
+  }
+
   return {
     ensureDefaultRoom,
+    ensureDefaultRooms,
     getBootstrap,
     getRoomMessages,
     resetRoom,
+    updateBoardAgenda,
+    stopBoardRoom,
+    generateRoomMinutes,
   };
 }
 

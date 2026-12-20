@@ -6,22 +6,31 @@ import { Prisma } from "@prisma/client";
 import {
   WsClientEventSchema,
   WsHandshakeQuerySchema,
+  type RoomType,
   type WsServerEvent,
 } from "@app/shared-contracts";
 import { AppError, type AppEnv } from "../../app.js";
 import { prisma } from "../../lib/prisma.js";
 import { redis } from "../../lib/redis.js";
 import {
+  appendBoardMessage,
+  hydrateBoardRoomFromDb,
+  runBoardCycle,
+  stopBoardCycle,
+} from "../../services/boardOrchestrator.js";
+import {
   clearWaveIfMatches,
   processUserChatTurn,
   setActiveWave,
 } from "../orchestrator/index.js";
+import { inferRoomTypeFromTitle } from "../rooms/rooms.service.js";
 
 export const WS_IDLE_TIMEOUT_MS = 60_000;
 
 export type WsSessionContext = {
   userId: string;
   roomId: string;
+  roomType: RoomType;
 };
 
 type GatewayWsContext = WSContext;
@@ -129,7 +138,7 @@ export function registerWsGateway(
 
       const room = await prisma.room.findFirst({
         where: { id: roomId, userId },
-        select: { id: true },
+        select: { id: true, title: true },
       });
 
       if (!room) {
@@ -140,7 +149,11 @@ export function registerWsGateway(
         );
       }
 
-      c.set("wsSession", { userId, roomId });
+      c.set("wsSession", {
+        userId,
+        roomId,
+        roomType: inferRoomTypeFromTitle(room.title),
+      });
       await next();
     },
     upgradeWebSocket((c) => {
@@ -207,6 +220,10 @@ export function registerWsGateway(
 
           if (clientEvent.type === "turn.interrupt") {
             const { wave_id: waveId } = clientEvent.payload;
+            if (session.roomType === "board_meeting") {
+              stopBoardCycle(session.roomId);
+              return;
+            }
             await clearWaveIfMatches(session.roomId, waveId);
             broadcastToRoom(session.roomId, {
               type: "turn.cancelled",
@@ -233,6 +250,54 @@ export function registerWsGateway(
                 select: { id: true },
               });
               validReplyToMessageId = target ? target.id : null;
+            }
+
+            if (session.roomType === "board_meeting") {
+              const userMessage = await prisma.message.create({
+                data: {
+                  roomId: session.roomId,
+                  senderType: "user",
+                  senderId: "chairman",
+                  replyToMessageId: validReplyToMessageId,
+                  modality: "chat",
+                  displayBubbles: [text.slice(0, 280)] as Prisma.InputJsonValue,
+                  canonicalText: text,
+                  reactions: [] as Prisma.InputJsonValue,
+                  metadata: {
+                    client_msg_id: clientMsgId,
+                  } as Prisma.InputJsonValue,
+                },
+              });
+
+              await prisma.room.update({
+                where: { id: session.roomId },
+                data: { lastMessageAt: userMessage.createdAt },
+              });
+
+              sendEvent(ws, {
+                type: "message.ack",
+                payload: {
+                  client_msg_id: clientMsgId,
+                  message_id: userMessage.id,
+                  created_at: userMessage.createdAt.toISOString(),
+                },
+              });
+
+              await hydrateBoardRoomFromDb(session.roomId, (serverEvent) => {
+                broadcastToRoom(session.roomId, serverEvent);
+              });
+              appendBoardMessage(session.roomId, {
+                id: userMessage.id,
+                roomId: session.roomId,
+                senderId: "chairman",
+                senderName: "Chairman",
+                content: text,
+                timestamp: userMessage.createdAt.getTime(),
+                isStreaming: false,
+              });
+
+              void runBoardCycle(session.roomId);
+              return;
             }
 
             const waveId = `wave_${randomUUID()}`;

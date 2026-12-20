@@ -1,6 +1,10 @@
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import {
   ApiErrorResponseSchema,
+  BoardAgendaRequestSchema,
+  BoardAgendaResponseSchema,
+  BoardMinutesResponseSchema,
+  BoardStopResponseSchema,
   BootstrapResponseSchema,
   GetMessagesQuerySchema,
   GetMessagesResponseSchema,
@@ -142,6 +146,76 @@ const resetRoomRoute = createRoute({
   },
 });
 
+const updateAgendaRoute = createRoute({
+  method: "post",
+  path: "/v1/rooms/{roomId}/agenda",
+  tags: ["Rooms"],
+  summary: "Update Board Meeting agenda",
+  middleware: [requireAuth] as const,
+  request: {
+    params: RoomIdParamsSchema,
+    body: {
+      content: {
+        "application/json": {
+          schema: BoardAgendaRequestSchema,
+        },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: "Agenda updated",
+      content: {
+        "application/json": {
+          schema: createApiSuccessSchema(BoardAgendaResponseSchema),
+        },
+      },
+    },
+  },
+});
+
+const stopBoardRoute = createRoute({
+  method: "post",
+  path: "/v1/rooms/{roomId}/stop",
+  tags: ["Rooms"],
+  summary: "Veto/stop ongoing Board Meeting AI cycle",
+  middleware: [requireAuth] as const,
+  request: {
+    params: RoomIdParamsSchema,
+  },
+  responses: {
+    200: {
+      description: "Board meeting stop status",
+      content: {
+        "application/json": {
+          schema: createApiSuccessSchema(BoardStopResponseSchema),
+        },
+      },
+    },
+  },
+});
+
+const generateMinutesRoute = createRoute({
+  method: "post",
+  path: "/v1/rooms/{roomId}/minutes",
+  tags: ["Rooms"],
+  summary: "Generate Markdown meeting minutes via Secretary (Samantha)",
+  middleware: [requireAuth] as const,
+  request: {
+    params: RoomIdParamsSchema,
+  },
+  responses: {
+    200: {
+      description: "Generated Markdown meeting minutes",
+      content: {
+        "application/json": {
+          schema: createApiSuccessSchema(BoardMinutesResponseSchema),
+        },
+      },
+    },
+  },
+});
+
 export function createRoomsRouter(
   defaultHook?: NonNullable<
     ConstructorParameters<typeof OpenAPIHono<AppEnv>>[0]
@@ -169,6 +243,28 @@ export function createRoomsRouter(
     const auth = getAuth(c);
     const { roomId } = c.req.valid("param");
     const data = await roomsService.resetRoom(auth, roomId);
+    return c.json({ data }, 200);
+  });
+
+  router.openapi(updateAgendaRoute, async (c) => {
+    const auth = getAuth(c);
+    const { roomId } = c.req.valid("param");
+    const body = c.req.valid("json");
+    const data = await roomsService.updateBoardAgenda(auth, roomId, body.agenda);
+    return c.json({ data }, 200);
+  });
+
+  router.openapi(stopBoardRoute, async (c) => {
+    const auth = getAuth(c);
+    const { roomId } = c.req.valid("param");
+    const data = await roomsService.stopBoardRoom(auth, roomId);
+    return c.json({ data }, 200);
+  });
+
+  router.openapi(generateMinutesRoute, async (c) => {
+    const auth = getAuth(c);
+    const { roomId } = c.req.valid("param");
+    const data = await roomsService.generateRoomMinutes(auth, roomId);
     return c.json({ data }, 200);
   });
 
