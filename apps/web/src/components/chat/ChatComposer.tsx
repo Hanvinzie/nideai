@@ -106,9 +106,9 @@ export function ChatComposer({
 
   const replyAccentColor = replyTarget
     ? replyTarget.sender_type === "user"
-      ? "#5E8F80"
-      : personaMap.get(replyTarget.sender_id)?.accentColor ?? "#7FA2C4"
-    : "#5E8F80";
+      ? "#1E9E77"
+      : personaMap.get(replyTarget.sender_id)?.accentColor ?? "#5B8CE0"
+    : "#1E9E77";
 
   const canSend = draft.trim().length > 0 && !disabled;
 

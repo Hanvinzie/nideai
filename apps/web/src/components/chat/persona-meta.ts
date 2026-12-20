@@ -54,11 +54,11 @@ export const FALLBACK_PERSONA_VISUALS: readonly PersonaVisual[] = [
 ];
 
 export const LOCKED_ACCENT_COLORS: Record<PersonaId, string> = {
-  ai_raka: "#7FA2C4",
-  ai_sari: "#C98EA5",
-  ai_bima: "#C9A06B",
-  ai_nadia: "#9D8EC4",
-  ai_doni: "#6EA894",
+  ai_raka: "#5B9CE6",
+  ai_sari: "#E06D9F",
+  ai_bima: "#E59A38",
+  ai_nadia: "#9675E8",
+  ai_doni: "#2DB88B",
 };
 
 export function resolvePersonaVisuals(

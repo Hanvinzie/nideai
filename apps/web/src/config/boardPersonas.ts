@@ -49,7 +49,7 @@ export const BOARD_PERSONAS: Record<BoardAiRoleId, BoardPersonaConfig> = {
     style: "Rapi, tegas, ringkas.",
     focus:
       "Membuka diskusi, mengarahkan poin utama, menyimpulkan singkat, lalu meminta arahan dari Chairman.",
-    accentColor: "#7FA9C2",
+    accentColor: "#46A8E0",
     initial: "J",
     systemPrompt: [
       "Kamu adalah Jonathan (Pria), pemimpin rapat.",
@@ -67,7 +67,7 @@ export const BOARD_PERSONAS: Record<BoardAiRoleId, BoardPersonaConfig> = {
     style: "Tenang, jernih, melihat gambaran besar.",
     focus:
       "Merangkum pandangan yang ada dan memberi penilaian menyeluruh yang mudah dipahami.",
-    accentColor: "#8E96BE",
+    accentColor: "#6E7CE0",
     initial: "A",
     systemPrompt: [
       "Kamu adalah Alexander (Pria), pemimpin utama tim.",
@@ -85,7 +85,7 @@ export const BOARD_PERSONAS: Record<BoardAiRoleId, BoardPersonaConfig> = {
     gender: "female",
     style: "Jelas, peka soal tampilan dan kenyamanan pakai.",
     focus: "Menilai daya tarik, nilai guna, pengalaman pengguna, dan kesan visual.",
-    accentColor: "#C98EA5",
+    accentColor: "#E06D9F",
     initial: "V",
     systemPrompt: [
       "Kamu adalah Victoria (Wanita), yang mengurus pemasaran dan pengalaman pengguna.",
@@ -102,7 +102,7 @@ export const BOARD_PERSONAS: Record<BoardAiRoleId, BoardPersonaConfig> = {
     gender: "male",
     style: "Praktis, teliti, berbasis fakta.",
     focus: "Menilai spesifikasi, keawetan, kecocokan, dan kelayakan teknis dengan bahasa awam.",
-    accentColor: "#6BA6B0",
+    accentColor: "#35B3C4",
     initial: "S",
     systemPrompt: [
       "Kamu adalah Sebastian (Pria), yang mengurus sisi teknis.",
@@ -120,7 +120,7 @@ export const BOARD_PERSONAS: Record<BoardAiRoleId, BoardPersonaConfig> = {
     style: "Tegas, rapi soal angka, langsung ke pokok.",
     focus:
       "Menilai kecocokan biaya, pengeluaran tersembunyi, dan sepadan atau tidaknya harga.",
-    accentColor: "#6EA894",
+    accentColor: "#2DB88B",
     initial: "M",
     systemPrompt: [
       "Kamu adalah Margaret (Wanita), yang mengurus keuangan.",
@@ -137,7 +137,7 @@ export const BOARD_PERSONAS: Record<BoardAiRoleId, BoardPersonaConfig> = {
     gender: "male",
     style: "Hati-hati, teliti, fokus pada pencegahan masalah.",
     focus: "Menilai keamanan, privasi, risiko rusak atau bocor, dan keandalan.",
-    accentColor: "#C98585",
+    accentColor: "#E06666",
     initial: "D",
     systemPrompt: [
       "Kamu adalah Dominic (Pria), yang mengurus keamanan dan risiko.",
@@ -154,7 +154,7 @@ export const BOARD_PERSONAS: Record<BoardAiRoleId, BoardPersonaConfig> = {
     gender: "female",
     style: "Praktis, teratur, fokus pelaksanaan.",
     focus: "Menilai kemudahan pakai harian, perawatan, waktu, dan kerapian alur kerja.",
-    accentColor: "#C9A86B",
+    accentColor: "#E5A33C",
     initial: "E",
     systemPrompt: [
       "Kamu adalah Elizabeth (Wanita), yang mengurus operasional harian.",
@@ -172,7 +172,7 @@ export const BOARD_PERSONAS: Record<BoardAiRoleId, BoardPersonaConfig> = {
     style: "Rapi, netral, singkat.",
     focus:
       "Mencatat poin penting, sisi baik-buruk, dan menyusun notulensi saat diminta.",
-    accentColor: "#A58EC2",
+    accentColor: "#A675E0",
     initial: "S",
     systemPrompt: [
       "Kamu adalah Samantha (Wanita), sekretaris rapat.",

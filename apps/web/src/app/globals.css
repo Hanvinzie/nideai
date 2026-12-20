@@ -15,25 +15,25 @@
   --color-zinc-900: #22272e;
   --color-zinc-950: #181c21;
 
-  /* Soft muted sage-teal accent */
-  --color-emerald-50: #eef5f2;
-  --color-emerald-100: #d9e9e3;
-  --color-emerald-200: #b8d5ca;
-  --color-emerald-300: #93beb0;
-  --color-emerald-400: #75a596;
-  --color-emerald-500: #5e8f80;
-  --color-emerald-600: #4f7d6f;
-  --color-emerald-700: #41685c;
-  --color-emerald-800: #35544b;
-  --color-emerald-900: #2b443d;
-  --color-emerald-950: #1e2f2a;
+  /* Richer, lively emerald-teal for buttons, badges, and icons */
+  --color-emerald-50: #e8f7f1;
+  --color-emerald-100: #c8ede0;
+  --color-emerald-200: #93dbc3;
+  --color-emerald-300: #5bc4a3;
+  --color-emerald-400: #34b08a;
+  --color-emerald-500: #1e9e77;
+  --color-emerald-600: #158765;
+  --color-emerald-700: #126f54;
+  --color-emerald-800: #115945;
+  --color-emerald-900: #0f4939;
+  --color-emerald-950: #0a2e25;
 
-  /* Soft dusty slate-indigo accent */
-  --color-indigo-300: #abb5d8;
-  --color-indigo-400: #8c98c5;
-  --color-indigo-500: #717faf;
-  --color-indigo-600: #616e9c;
-  --color-indigo-700: #505b84;
+  /* Richer, balanced indigo for Board Meeting accents & icons */
+  --color-indigo-300: #9ba8f5;
+  --color-indigo-400: #7888ec;
+  --color-indigo-500: #5b6ee0;
+  --color-indigo-600: #495bcc;
+  --color-indigo-700: #3b4bb0;
 }
 
 :root {
