@@ -554,8 +554,8 @@ async function generateSingleAiTurn(
   const persistMessage = deps.persistMessage ?? defaultPersistBoardMessage;
 
   const styleReminder = preserveMarkdown
-    ? `Sebut dirimu sendiri sebagai ${persona.name} dan panggil user sebagai Chairman.`
-    : `Tulis seperti chat teks biasa yang singkat (1-2 kalimat, bahasa Indonesia sederhana & profesional), tanpa tanda * atau ** atau # dan tanpa label seperti Agenda/Hak Veto/Stop. Sebut dirimu sendiri sebagai ${persona.name} dan panggil user sebagai Chairman.`;
+    ? "Gunakan 'saya' untuk diri sendiri, sebut anggota lain dengan nama mereka, dan panggil user sebagai Chairman."
+    : "Tulis seperti chat teks biasa yang singkat (1-2 kalimat, bahasa Indonesia sederhana & profesional), tanpa tanda * atau ** atau # dan tanpa label seperti Agenda/Hak Veto/Stop. Gunakan 'saya' untuk diri sendiri (jangan terlalu sering menyebut namamu sendiri), tetap sebut anggota lain dengan nama mereka, dan panggil user sebagai Chairman.";
 
   const userPrompt = [
     `Topik diskusi saat ini: ${room.agenda.trim() || "(Ikuti pesan terbaru Chairman)"}`,

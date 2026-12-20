@@ -125,7 +125,7 @@ export function NideaiOnboarding({ onComplete }: NideaiOnboardingProps) {
                       Alexander - CEO
                     </p>
                     <p className="mt-0.5 text-zinc-700 dark:text-zinc-300">
-                      Alexander setuju, keputusan akhir tetap di tangan Chairman.
+                      Saya setuju dengan Margaret, keputusan akhir tetap di tangan Chairman.
                     </p>
                   </div>
                 </div>
