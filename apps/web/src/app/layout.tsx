@@ -3,9 +3,9 @@ import type { ReactNode } from "react";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Nideai — Grup Tongkrongan AI",
+  title: "Nideai | AI Chatting Group",
   description:
-    "Obrolan grup real-time bersama 5 teman AI dengan kepribadian unik.",
+    "AI chatting group real-time untuk Board Meeting dan Grup Tongkrongan.",
 };
 
 export const viewport: Viewport = {
