@@ -68,7 +68,7 @@ export function FloatingMinutesButton({
         disabled={isGenerating}
         aria-label="Notulen"
         title="Notulen"
-        className="absolute top-3 right-3 z-20 inline-flex h-9 items-center gap-1.5 rounded-full border border-black/10 bg-white/85 px-3 text-xs font-semibold text-zinc-800 shadow-md backdrop-blur-md transition-all hover:bg-white active:scale-95 disabled:opacity-60 lg:right-6 xl:right-10 dark:border-white/10 dark:bg-zinc-900/80 dark:text-zinc-100 dark:hover:bg-zinc-800"
+        className="absolute top-2.5 right-1.5 z-20 inline-flex h-9 items-center gap-1.5 rounded-full border border-zinc-200/90 bg-white/88 px-3 text-xs font-semibold text-zinc-700 shadow-sm backdrop-blur-md transition-all hover:bg-white active:scale-95 disabled:opacity-60 sm:right-2 md:right-2.5 dark:border-zinc-700/80 dark:bg-zinc-900/85 dark:text-zinc-200 dark:hover:bg-zinc-800"
       >
         {isGenerating ? (
           <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-500" aria-hidden="true" />

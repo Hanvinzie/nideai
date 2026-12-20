@@ -39,7 +39,7 @@ export function ChatHeader({
         : personas.map((p) => p.displayName).join(", ");
 
   return (
-    <header className="sticky top-0 z-20 flex h-14 w-full min-w-0 shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-zinc-200 bg-white/90 px-2.5 backdrop-blur-md sm:px-4 md:h-16 lg:px-6 xl:px-10 dark:border-zinc-800 dark:bg-zinc-950/90">
+    <header className="sticky top-0 z-20 flex h-14 w-full min-w-0 shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-zinc-200 bg-white/90 px-2 backdrop-blur-md sm:px-3 md:h-16 md:px-3.5 dark:border-zinc-800 dark:bg-zinc-900/90">
       {/* Mobile-only Back button (WA Mobile style) */}
       <button
         type="button"

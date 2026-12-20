@@ -1,5 +1,41 @@
 @import "tailwindcss";
 
+@theme {
+  /* Soft warm paper (light) & dusk slate (dark) neutrals */
+  --color-white: #faf9f6;
+  --color-zinc-50: #f2f1ec;
+  --color-zinc-100: #e8e6df;
+  --color-zinc-200: #dcd9d0;
+  --color-zinc-300: #c7c3b9;
+  --color-zinc-400: #9da3ab;
+  --color-zinc-500: #6e757e;
+  --color-zinc-600: #535a63;
+  --color-zinc-700: #373d47;
+  --color-zinc-800: #2b313a;
+  --color-zinc-900: #22272e;
+  --color-zinc-950: #181c21;
+
+  /* Soft muted sage-teal accent */
+  --color-emerald-50: #eef5f2;
+  --color-emerald-100: #d9e9e3;
+  --color-emerald-200: #b8d5ca;
+  --color-emerald-300: #93beb0;
+  --color-emerald-400: #75a596;
+  --color-emerald-500: #5e8f80;
+  --color-emerald-600: #4f7d6f;
+  --color-emerald-700: #41685c;
+  --color-emerald-800: #35544b;
+  --color-emerald-900: #2b443d;
+  --color-emerald-950: #1e2f2a;
+
+  /* Soft dusty slate-indigo accent */
+  --color-indigo-300: #abb5d8;
+  --color-indigo-400: #8c98c5;
+  --color-indigo-500: #717faf;
+  --color-indigo-600: #616e9c;
+  --color-indigo-700: #505b84;
+}
+
 :root {
   color-scheme: light dark;
 }

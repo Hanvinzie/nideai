@@ -106,18 +106,18 @@ export function ChatComposer({
 
   const replyAccentColor = replyTarget
     ? replyTarget.sender_type === "user"
-      ? "#10B981"
-      : personaMap.get(replyTarget.sender_id)?.accentColor ?? "#60A5FA"
-    : "#10B981";
+      ? "#5E8F80"
+      : personaMap.get(replyTarget.sender_id)?.accentColor ?? "#7FA2C4"
+    : "#5E8F80";
 
   const canSend = draft.trim().length > 0 && !disabled;
 
   return (
     <div
-      className={`pointer-events-none absolute inset-x-0 bottom-0 z-30 w-full min-w-0 bg-gradient-to-t from-zinc-50/95 via-zinc-50/70 to-transparent px-2.5 pt-8 sm:px-3 lg:px-6 xl:px-10 dark:from-zinc-950/95 dark:via-zinc-950/70 ${
+      className={`pointer-events-none absolute inset-x-0 bottom-0 z-30 w-full min-w-0 bg-gradient-to-t from-zinc-50/95 via-zinc-50/70 to-transparent px-1.5 pt-8 sm:px-2 md:px-2.5 dark:from-zinc-950/95 dark:via-zinc-950/70 ${
         isKeyboardOpen
           ? "pb-2"
-          : "pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+          : "pb-[max(0.65rem,env(safe-area-inset-bottom))]"
       }`}
     >
       {/* Floating frosted reply preview pill */}
@@ -154,7 +154,7 @@ export function ChatComposer({
 
       <form
         onSubmit={handleSubmit}
-        className="pointer-events-auto flex w-full min-w-0 items-end gap-2"
+        className="pointer-events-auto flex w-full min-w-0 items-end gap-1.5 sm:gap-2"
       >
         {/* Floating translucent location pill */}
         <button
@@ -194,7 +194,7 @@ export function ChatComposer({
         </button>
 
         {/* Floating chat input capsule */}
-        <div className="flex min-h-[44px] min-w-0 flex-1 items-end rounded-[24px] border border-black/10 bg-white/88 px-4 py-2.5 shadow-md backdrop-blur-md transition-colors focus-within:border-emerald-500/60 dark:border-white/10 dark:bg-zinc-900/82 dark:focus-within:border-emerald-400/50">
+        <div className="flex min-h-[44px] min-w-0 flex-1 items-end rounded-[24px] border border-zinc-200/90 bg-white/92 px-4 py-2.5 shadow-sm backdrop-blur-md transition-colors focus-within:border-emerald-500/60 dark:border-zinc-700/80 dark:bg-zinc-900/90 dark:focus-within:border-emerald-400/50">
           <textarea
             ref={textareaRef}
             rows={1}

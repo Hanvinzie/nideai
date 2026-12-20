@@ -337,7 +337,7 @@ export function MessageList({
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className={`chat-scroll w-full min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-3 pt-3 sm:px-4 lg:px-6 xl:px-10 ${bottomSpacerClass}`}
+        className={`chat-scroll w-full min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-2.5 pt-3 sm:px-3 md:px-3.5 ${bottomSpacerClass}`}
       >
         {/* Top pagination loader */}
         {hasMore && (
@@ -497,7 +497,7 @@ export function MessageList({
           type="button"
           onClick={() => scrollToBottom("smooth")}
           aria-label="Gulir ke pesan terbaru"
-          className={`animate-bubble-in absolute right-4 z-20 inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white/92 px-3 py-2 text-xs font-semibold text-zinc-800 shadow-lg backdrop-blur-md transition-transform hover:scale-[1.03] active:scale-[0.98] lg:right-6 xl:right-10 dark:border-zinc-700 dark:bg-zinc-800/92 dark:text-zinc-100 ${scrollButtonBottomClass}`}
+          className={`animate-bubble-in absolute right-1.5 z-20 inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white/92 px-3 py-2 text-xs font-semibold text-zinc-700 shadow-md backdrop-blur-md transition-transform hover:scale-[1.03] active:scale-[0.98] sm:right-2 md:right-2.5 dark:border-zinc-700 dark:bg-zinc-800/92 dark:text-zinc-100 ${scrollButtonBottomClass}`}
         >
           {unreadCount > 0 ? (
             <>

@@ -247,7 +247,7 @@ export function ChatShell() {
               <div
                 role="status"
                 aria-live="polite"
-                className="flex min-w-0 shrink-0 items-center justify-center gap-1.5 border-b border-amber-500/25 bg-amber-500/15 px-3 py-1 text-[11.5px] font-medium text-amber-800 lg:px-6 xl:px-10 dark:text-amber-300"
+                className="flex min-w-0 shrink-0 items-center justify-center gap-1.5 border-b border-amber-500/20 bg-amber-500/12 px-2.5 py-1 text-[11.5px] font-medium text-amber-800 md:px-3.5 dark:text-amber-300"
               >
                 <WifiOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span className="truncate">{bannerText}</span>
@@ -256,7 +256,7 @@ export function ChatShell() {
 
             {/* Subtle optional guest account upgrade badge */}
             {isGuest && (
-              <div className="flex min-w-0 shrink-0 items-center justify-between gap-2 border-b border-zinc-200 bg-white px-3 py-1.5 text-[11.5px] lg:px-6 xl:px-10 dark:border-zinc-800 dark:bg-zinc-900/70">
+              <div className="flex min-w-0 shrink-0 items-center justify-between gap-2 border-b border-zinc-200 bg-white px-2.5 py-1.5 text-[11.5px] md:px-3.5 dark:border-zinc-800 dark:bg-zinc-900/70">
                 <span className="min-w-0 truncate text-zinc-600 dark:text-zinc-300">
                   Mode tamu
                 </span>
@@ -275,7 +275,7 @@ export function ChatShell() {
             {(geoNotice || chatError) && (
               <div
                 role="alert"
-                className="min-w-0 shrink-0 break-words border-b border-red-500/20 bg-red-500/10 px-3 py-1.5 text-center text-[11.5px] font-medium text-red-700 lg:px-6 xl:px-10 dark:text-red-300"
+                className="min-w-0 shrink-0 break-words border-b border-red-500/20 bg-red-500/10 px-2.5 py-1.5 text-center text-[11.5px] font-medium text-red-700 md:px-3.5 dark:text-red-300"
               >
                 {geoNotice ?? chatError}
               </div>
