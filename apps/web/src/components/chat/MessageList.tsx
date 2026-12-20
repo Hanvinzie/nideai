@@ -154,7 +154,7 @@ export function MessageList({
     }
 
     return items;
-  }, [messages]);
+  }, [messages, roomType]);
 
   const scrollToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
     const el = scrollRef.current;

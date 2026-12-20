@@ -40,7 +40,6 @@ type GroupInfoDrawerProps = GroupInfoPanelProps & {
 };
 
 export function GroupInfoPanelContent({
-  roomTitle = "Info Grup",
   personas,
   typingSpeakers = [],
   user,
