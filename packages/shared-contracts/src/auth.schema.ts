@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { RoomSummarySchema } from "./board.schema.js";
 import { PersonaPublicSchema } from "./persona.schema.js";
 
 export const AuthModeSchema = z.enum([
@@ -126,6 +127,7 @@ export const BootstrapResponseSchema = z.object({
   features: BootstrapFeaturesSchema,
   user: UserPublicSchema.nullable(),
   default_room_id: z.string().uuid().nullable(),
+  rooms: z.array(RoomSummarySchema).optional(),
   personas: z.array(PersonaPublicSchema),
 });
 export type BootstrapResponse = z.infer<typeof BootstrapResponseSchema>;

@@ -312,12 +312,16 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
       case "ai.typing": {
         const { wave_id, speaker_id, is_typing } = event.payload;
+        if (!speaker_id.startsWith("ai_")) {
+          return;
+        }
+        const personaSpeakerId = speaker_id as PersonaId;
         set((state) => {
           const nextSet = new Set(state.typingSpeakers);
           if (is_typing) {
-            nextSet.add(speaker_id);
+            nextSet.add(personaSpeakerId);
           } else {
-            nextSet.delete(speaker_id);
+            nextSet.delete(personaSpeakerId);
           }
           return {
             activeWaveId: wave_id,

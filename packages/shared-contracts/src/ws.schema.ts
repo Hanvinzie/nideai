@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { PlaceCardSchema } from "./chat.schema.js";
+import { AnySpeakerIdSchema, BoardRoleIdSchema } from "./board.schema.js";
 import { PersonaIdSchema } from "./persona.schema.js";
 
 export const WsHandshakeQuerySchema = z.object({
@@ -67,7 +68,7 @@ export type WsMessageAckEvent = z.infer<typeof WsMessageAckEventSchema>;
 
 export const WsAiTypingPayloadSchema = z.object({
   wave_id: z.string().min(1),
-  speaker_id: PersonaIdSchema,
+  speaker_id: AnySpeakerIdSchema,
   is_typing: z.boolean(),
 });
 export type WsAiTypingPayload = z.infer<typeof WsAiTypingPayloadSchema>;
@@ -132,11 +133,47 @@ export const WsTurnCancelledEventSchema = z.object({
 });
 export type WsTurnCancelledEvent = z.infer<typeof WsTurnCancelledEventSchema>;
 
+export const WsStreamChunkPayloadSchema = z.object({
+  wave_id: z.string().min(1),
+  message_id: z.string().uuid(),
+  speaker_id: BoardRoleIdSchema,
+  speaker_name: z.string().min(1).max(60),
+  delta: z.string(),
+  content: z.string().max(16000),
+  is_done: z.boolean(),
+  created_at: z.string().datetime(),
+});
+export type WsStreamChunkPayload = z.infer<typeof WsStreamChunkPayloadSchema>;
+
+export const WsStreamChunkEventSchema = z.object({
+  type: z.literal("message.chunk"),
+  payload: WsStreamChunkPayloadSchema,
+});
+export type WsStreamChunkEvent = z.infer<typeof WsStreamChunkEventSchema>;
+
+export const WsBoardStatePayloadSchema = z.object({
+  room_id: z.string().uuid(),
+  is_processing: z.boolean(),
+  current_rebuttal_round: z.number().int().nonnegative(),
+  max_rebuttal_rounds: z.number().int().nonnegative(),
+  active_speakers: z.array(BoardRoleIdSchema),
+  agenda: z.string().max(500).optional(),
+});
+export type WsBoardStatePayload = z.infer<typeof WsBoardStatePayloadSchema>;
+
+export const WsBoardStateEventSchema = z.object({
+  type: z.literal("board.state"),
+  payload: WsBoardStatePayloadSchema,
+});
+export type WsBoardStateEvent = z.infer<typeof WsBoardStateEventSchema>;
+
 export const WsServerEventSchema = z.discriminatedUnion("type", [
   WsPongEventSchema,
   WsMessageAckEventSchema,
   WsAiTypingEventSchema,
   WsMessageBubbleEventSchema,
+  WsStreamChunkEventSchema,
+  WsBoardStateEventSchema,
   WsMessageReactionEventSchema,
   WsTurnCancelledEventSchema,
 ]);
