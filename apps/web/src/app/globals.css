@@ -183,7 +183,23 @@ body {
   animation: fade-in 160ms ease-out both;
 }
 
+@keyframes drawer-left-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(-100%, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
 .animate-drawer-in {
+  animation: sheet-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.animate-sheet-or-left {
   animation: sheet-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
   will-change: transform, opacity;
 }
@@ -191,6 +207,9 @@ body {
 @media (min-width: 640px) {
   .animate-drawer-in {
     animation: drawer-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .animate-sheet-or-left {
+    animation: drawer-left-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 }
 

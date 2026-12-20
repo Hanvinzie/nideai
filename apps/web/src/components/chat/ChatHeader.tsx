@@ -13,6 +13,7 @@ type ChatHeaderProps = {
   isProcessing: boolean;
   locationEnabled: boolean;
   onBack: () => void;
+  onOpenMembers: () => void;
   onOpenInfo: () => void;
 };
 
@@ -25,6 +26,7 @@ export function ChatHeader({
   isProcessing,
   locationEnabled,
   onBack,
+  onOpenMembers,
   onOpenInfo,
 }: ChatHeaderProps) {
   const isBoard = roomType === "board_meeting";
@@ -51,12 +53,12 @@ export function ChatHeader({
         <ArrowLeft className="h-5 w-5" aria-hidden="true" />
       </button>
 
-      {/* Room title & avatar cluster */}
+      {/* Room title & avatar cluster -> opens Members drawer */}
       <button
         type="button"
-        onClick={onOpenInfo}
+        onClick={onOpenMembers}
         className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl py-1 pr-1 text-left transition-opacity hover:opacity-85 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 sm:gap-3"
-        aria-label={`Buka info ${roomName}`}
+        aria-label={`Anggota ${roomName}`}
       >
         <div className="hidden shrink-0 -space-x-2.5 sm:flex" aria-hidden="true">
           {personas.slice(0, isBoard ? 4 : 5).map((persona) => (
@@ -99,8 +101,8 @@ export function ChatHeader({
       <button
         type="button"
         onClick={onOpenInfo}
-        aria-label="Info ruang"
-        title="Info ruang"
+        aria-label="Info grup"
+        title="Info grup"
         className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
       >
         <Info className="h-4 w-4" aria-hidden="true" />

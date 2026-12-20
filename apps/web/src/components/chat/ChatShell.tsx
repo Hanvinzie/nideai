@@ -5,10 +5,12 @@ import { ShieldCheck, WifiOff } from "lucide-react";
 import { useMobileViewport } from "@/hooks/useMobileViewport";
 import { useAuthStore } from "@/stores/auth.store";
 import { useChatStore } from "@/stores/chat.store";
+import { AppSettingsDrawer } from "./AppSettingsDrawer";
 import { ChatComposer } from "./ChatComposer";
 import { ChatHeader } from "./ChatHeader";
 import { FloatingMinutesButton } from "./FloatingMinutesButton";
 import { GroupInfoDrawer } from "./GroupInfoDrawer";
+import { GroupMembersDrawer } from "./GroupMembersDrawer";
 import { MessageList } from "./MessageList";
 import {
   BOARD_PERSONA_VISUALS,
@@ -42,7 +44,6 @@ export function ChatShell() {
     replyTarget,
     locationEnabled,
     isSyncingLocation,
-    lastLocationGeohash,
     isGeneratingMinutes,
     error: chatError,
     initRooms,
@@ -56,7 +57,9 @@ export function ChatShell() {
     clearLocation,
   } = useChatStore();
 
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [activeDrawer, setActiveDrawer] = useState<
+    "info" | "members" | "settings" | null
+  >(null);
   const [geoNotice, setGeoNotice] = useState<string | null>(null);
   const [hasConnectedOnce, setHasConnectedOnce] = useState(false);
   const [composerFocusTick, setComposerFocusTick] = useState(0);
@@ -180,10 +183,22 @@ export function ChatShell() {
     await loadMoreMessages(activeRoomId);
   }, [loadMoreMessages, activeRoomId]);
 
-  const handleOpenDrawer = useCallback(() => {
+  const handleOpenSettings = useCallback(() => {
     clearAuthError();
-    setDrawerOpen(true);
+    setActiveDrawer("settings");
   }, [clearAuthError]);
+
+  const handleOpenInfo = useCallback(() => {
+    setActiveDrawer("info");
+  }, []);
+
+  const handleOpenMembers = useCallback(() => {
+    setActiveDrawer("members");
+  }, []);
+
+  const handleCloseDrawer = useCallback(() => {
+    setActiveDrawer(null);
+  }, []);
 
   const handleComposerFocus = useCallback(() => {
     setComposerFocusTick((tick) => tick + 1);
@@ -219,7 +234,7 @@ export function ChatShell() {
         roomOrder={roomOrder}
         activeRoomId={activeRoomId}
         onSelectRoom={(roomId) => selectRoom(roomId)}
-        onOpenSettings={handleOpenDrawer}
+        onOpenSettings={handleOpenSettings}
       />
 
       {/* Right Panel: Active Chat Window (never cancels background room when hidden/switched) */}
@@ -239,7 +254,8 @@ export function ChatShell() {
               isProcessing={activeRoom.isProcessing}
               locationEnabled={locationEnabled}
               onBack={() => selectRoom(null)}
-              onOpenInfo={handleOpenDrawer}
+              onOpenMembers={handleOpenMembers}
+              onOpenInfo={handleOpenInfo}
             />
 
             {/* Thin WS status banner */}
@@ -262,7 +278,7 @@ export function ChatShell() {
                 </span>
                 <button
                   type="button"
-                  onClick={handleOpenDrawer}
+                  onClick={handleOpenSettings}
                   className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-600/12 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 transition-colors hover:bg-emerald-600/20 dark:bg-emerald-500/15 dark:text-emerald-300 dark:hover:bg-emerald-500/25"
                 >
                   <ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
@@ -332,24 +348,41 @@ export function ChatShell() {
         )}
       </main>
 
-      {/* Info & Account Drawer (mobile & desktop) */}
-      <GroupInfoDrawer
-        open={drawerOpen}
-        onClose={() => setDrawerOpen(false)}
-        roomTitle={activeRoom?.name ?? "Grup Tongkrongan"}
-        personas={activePersonas}
-        typingSpeakers={activeTyping}
+      {/* Separated Drawers: App Settings (left), Group Info, Group Members */}
+      <AppSettingsDrawer
+        open={activeDrawer === "settings"}
+        onClose={handleCloseDrawer}
         user={user}
         authMode={authMode}
         locationEnabled={locationEnabled}
         isSyncingLocation={isSyncingLocation}
-        lastLocationGeohash={lastLocationGeohash}
         onToggleLocation={handleToggleLocation}
         isAuthenticating={isAuthenticating}
         authError={authError}
         onClaimGuest={claimGuest}
         onLogout={logout}
       />
+
+      {activeRoom && (
+        <>
+          <GroupInfoDrawer
+            open={activeDrawer === "info"}
+            onClose={handleCloseDrawer}
+            roomTitle={activeRoom.name}
+            roomType={activeRoom.type}
+            personas={activePersonas}
+            onOpenMembers={handleOpenMembers}
+          />
+
+          <GroupMembersDrawer
+            open={activeDrawer === "members"}
+            onClose={handleCloseDrawer}
+            roomTitle={activeRoom.name}
+            personas={activePersonas}
+            typingSpeakers={activeTyping}
+          />
+        </>
+      )}
     </div>
   );
 }

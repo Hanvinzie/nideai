@@ -76,20 +76,20 @@ export function RoomListSidebar({
       } h-full shrink-0 flex-col overflow-hidden border-r border-zinc-200 bg-white md:w-80 lg:w-96 dark:border-zinc-800 dark:bg-zinc-950`}
     >
       {/* WA / WA Web top bar */}
-      <div className="flex h-14 shrink-0 items-center justify-between border-b border-zinc-200 px-4 md:h-16 dark:border-zinc-800">
-        <h1 className="truncate text-base font-bold tracking-tight text-zinc-900 dark:text-zinc-100">
-          Nideai
-        </h1>
-
+      <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-zinc-200 px-3 md:h-16 dark:border-zinc-800">
         <button
           type="button"
           onClick={onOpenSettings}
-          aria-label="Info"
-          title="Info"
+          aria-label="Pengaturan"
+          title="Pengaturan"
           className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
         >
           <Settings className="h-4 w-4" aria-hidden="true" />
         </button>
+
+        <h1 className="truncate text-base font-bold tracking-tight text-zinc-900 dark:text-zinc-100">
+          Nideai
+        </h1>
       </div>
 
       {/* Room items */}
