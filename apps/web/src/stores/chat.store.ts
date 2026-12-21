@@ -2,8 +2,15 @@ import { create } from "zustand";
 import type {
   AnySpeakerId,
   BoardAgendaResponse,
+  BoardMinutesArchiveItem,
+  BoardMinutesListResponse,
   BoardMinutesResponse,
   BoardStopResponse,
+  BoardTimerAction,
+  BoardTimerControlResponse,
+  BoardVoteResponse,
+  CreateRoomRequest,
+  DeleteRoomResponse,
   GetMessagesResponse,
   LocationSyncRequest,
   Message,
@@ -11,7 +18,7 @@ import type {
   WsServerEvent,
 } from "@app/shared-contracts";
 import { BOARD_CHAIRMAN, BOARD_PERSONAS } from "@/config/boardPersonas";
-import { apiDelete, apiGet, apiPost } from "@/lib/api-client";
+import { apiDelete, apiGet, apiPatch, apiPost } from "@/lib/api-client";
 import { ChatWsClient, type WsConnectionStatus } from "@/lib/ws-client";
 import {
   appendRoomMessage,
@@ -67,6 +74,10 @@ export type ChatState = {
   lastLocationGeohash: string | null;
   error: string | null;
   isGeneratingMinutes: Record<string, boolean>;
+  isVoting: Record<string, boolean>;
+  isManagingRoom: boolean;
+  minutesArchive: Record<string, BoardMinutesArchiveItem[]>;
+  isLoadingMinutesArchive: Record<string, boolean>;
 
   initRooms: (summaries: readonly RoomSummary[], isDesktop: boolean) => Promise<void>;
   selectRoom: (roomId: string | null) => void;
@@ -75,10 +86,22 @@ export type ChatState = {
   loadMoreMessages: (roomId: string) => Promise<void>;
   sendMessage: (roomId: string, text: string, userId: string) => void;
   interruptTurn: (roomId: string) => void;
+  createBoardRoom: (payload: CreateRoomRequest) => Promise<RoomSummary | null>;
+  renameRoom: (roomId: string, name: string) => Promise<boolean>;
+  deleteRoom: (roomId: string) => Promise<boolean>;
+  resetRoom: (roomId: string) => Promise<boolean>;
   updateAgenda: (roomId: string, agenda: string) => Promise<void>;
+  updateAgendas: (roomId: string, agendas: string[]) => Promise<void>;
+  controlBoardTimer: (roomId: string, action: BoardTimerAction) => Promise<void>;
+  requestBoardVote: (
+    roomId: string,
+    topic?: string,
+  ) => Promise<BoardVoteResponse | null>;
   stopBoardRoom: (roomId: string) => Promise<void>;
   requestMinutes: (roomId: string) => Promise<BoardMinutesResponse | null>;
+  loadMinutesArchive: (roomId: string) => Promise<BoardMinutesArchiveItem[]>;
   setReplyTarget: (message: ChatMessageItem | null) => void;
+  clearError: () => void;
   syncLocation: (coords: LocationSyncRequest) => Promise<void>;
   clearLocation: () => Promise<void>;
   handleServerEvent: (roomId: string, event: WsServerEvent) => void;
@@ -206,6 +229,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
   lastLocationGeohash: null,
   error: null,
   isGeneratingMinutes: {},
+  isVoting: {},
+  isManagingRoom: false,
+  minutesArchive: {},
+  isLoadingMinutesArchive: {},
 
   initRooms: async (summaries, isDesktop) => {
     if (summaries.length === 0) {
@@ -562,6 +589,170 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }));
   },
 
+  createBoardRoom: async (payload) => {
+    set({ isManagingRoom: true, error: null });
+    try {
+      const summary = await apiPost<RoomSummary>("/v1/rooms", payload);
+      const initial = createInitialRoomState({
+        roomId: summary.id,
+        name: summary.name,
+        type: summary.type,
+        agenda: summary.agenda ?? "",
+      });
+      initial.agendas = summary.agendas ?? [];
+      initial.phase = summary.phase ?? "planning";
+      initial.timerStartedAt = summary.timer_started_at ?? null;
+      initial.timerElapsedMs = summary.timer_elapsed_ms ?? 0;
+      initial.timerRunning = summary.timer_running ?? false;
+
+      set((state) => ({
+        rooms: { ...state.rooms, [summary.id]: initial },
+        roomOrder: [
+          summary.id,
+          ...state.roomOrder.filter((id) => id !== summary.id),
+        ],
+        activeRoomId: summary.id,
+        roomMessages: { ...state.roomMessages, [summary.id]: [] },
+        roomCursors: { ...state.roomCursors, [summary.id]: { ...EMPTY_CURSOR } },
+        roomTyping: { ...state.roomTyping, [summary.id]: [] },
+        replyTarget: null,
+        isManagingRoom: false,
+      }));
+
+      const client = ensureWsClient(summary.id);
+      await Promise.all([get().loadMessages(summary.id), client.connect(summary.id)]);
+      return summary;
+    } catch (error) {
+      set({
+        isManagingRoom: false,
+        error:
+          error instanceof Error ? error.message : "Gagal membuat ruang rapat baru.",
+      });
+      return null;
+    }
+  },
+
+  renameRoom: async (roomId, rawName) => {
+    const name = rawName.trim().slice(0, 100);
+    if (!name) return false;
+    set({ isManagingRoom: true, error: null });
+    try {
+      const updated = await apiPatch<RoomSummary>(
+        `/v1/rooms/${encodeURIComponent(roomId)}`,
+        { name },
+      );
+      set((state) => ({
+        rooms: updateSingleRoom(state.rooms, roomId, (room) => ({
+          ...room,
+          name: updated.name,
+        })),
+        isManagingRoom: false,
+      }));
+      return true;
+    } catch (error) {
+      set({
+        isManagingRoom: false,
+        error:
+          error instanceof Error ? error.message : "Gagal mengubah nama rapat.",
+      });
+      return false;
+    }
+  },
+
+  deleteRoom: async (roomId) => {
+    set({ isManagingRoom: true, error: null });
+    try {
+      await apiDelete<DeleteRoomResponse>(
+        `/v1/rooms/${encodeURIComponent(roomId)}`,
+      );
+      const client = wsClients.get(roomId);
+      if (client) {
+        client.disconnect();
+        wsClients.delete(roomId);
+      }
+
+      set((state) => {
+        const nextRooms = { ...state.rooms };
+        delete nextRooms[roomId];
+        const nextMessages = { ...state.roomMessages };
+        delete nextMessages[roomId];
+        const nextCursors = { ...state.roomCursors };
+        delete nextCursors[roomId];
+        const nextTyping = { ...state.roomTyping };
+        delete nextTyping[roomId];
+        const nextArchive = { ...state.minutesArchive };
+        delete nextArchive[roomId];
+
+        const nextOrder = state.roomOrder.filter((id) => id !== roomId);
+        const nextActiveId =
+          state.activeRoomId === roomId ? (nextOrder[0] ?? null) : state.activeRoomId;
+
+        return {
+          rooms: nextRooms,
+          roomOrder: nextOrder,
+          activeRoomId: nextActiveId,
+          roomMessages: nextMessages,
+          roomCursors: nextCursors,
+          roomTyping: nextTyping,
+          minutesArchive: nextArchive,
+          replyTarget: state.activeRoomId === roomId ? null : state.replyTarget,
+          isManagingRoom: false,
+        };
+      });
+      return true;
+    } catch (error) {
+      set({
+        isManagingRoom: false,
+        error:
+          error instanceof Error ? error.message : "Gagal menghapus ruang rapat.",
+      });
+      return false;
+    }
+  },
+
+  resetRoom: async (roomId) => {
+    set({ isManagingRoom: true, error: null });
+    try {
+      await apiPost<{ reset: true; room_id: string; deleted_messages: number }>(
+        `/v1/rooms/${encodeURIComponent(roomId)}/reset`,
+        {},
+      );
+      set((state) => ({
+        roomMessages: { ...state.roomMessages, [roomId]: [] },
+        roomCursors: {
+          ...state.roomCursors,
+          [roomId]: { ...EMPTY_CURSOR },
+        },
+        roomTyping: { ...state.roomTyping, [roomId]: [] },
+        minutesArchive: { ...state.minutesArchive, [roomId]: [] },
+        replyTarget: state.activeRoomId === roomId ? null : state.replyTarget,
+        rooms: updateSingleRoom(state.rooms, roomId, (room) => ({
+          ...room,
+          messages: [],
+          agenda: "",
+          agendas: [],
+          phase: room.type === "board_meeting" ? "planning" : undefined,
+          timerStartedAt: null,
+          timerElapsedMs: 0,
+          timerRunning: false,
+          isProcessing: false,
+          currentRebuttalRound: 0,
+          activeSpeakers: [],
+          abortController: null,
+        })),
+        isManagingRoom: false,
+      }));
+      return true;
+    } catch (error) {
+      set({
+        isManagingRoom: false,
+        error:
+          error instanceof Error ? error.message : "Gagal membersihkan obrolan.",
+      });
+      return false;
+    }
+  },
+
   updateAgenda: async (roomId, rawAgenda) => {
     const agenda = rawAgenda.trim().slice(0, 500);
     set((state) => ({
@@ -580,6 +771,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         rooms: updateSingleRoom(state.rooms, roomId, (room) => ({
           ...room,
           agenda: data.agenda,
+          ...(data.agendas ? { agendas: data.agendas } : {}),
         })),
       }));
     } catch (error) {
@@ -587,6 +779,131 @@ export const useChatStore = create<ChatState>((set, get) => ({
         error:
           error instanceof Error ? error.message : "Gagal menyimpan agenda rapat.",
       });
+    }
+  },
+
+  updateAgendas: async (roomId, rawAgendas) => {
+    const agendas = rawAgendas
+      .map((item) => item.trim().slice(0, 200))
+      .filter((item) => item.length > 0)
+      .slice(0, 8);
+    set((state) => ({
+      rooms: updateSingleRoom(state.rooms, roomId, (room) => ({
+        ...room,
+        agendas,
+        agenda: agendas.join("; ").slice(0, 500),
+      })),
+    }));
+
+    try {
+      const data = await apiPost<BoardAgendaResponse>(
+        `/v1/rooms/${encodeURIComponent(roomId)}/agendas`,
+        { agendas },
+      );
+      set((state) => ({
+        rooms: updateSingleRoom(state.rooms, roomId, (room) => ({
+          ...room,
+          agenda: data.agenda,
+          agendas: data.agendas ?? agendas,
+        })),
+      }));
+    } catch (error) {
+      set({
+        error:
+          error instanceof Error
+            ? error.message
+            : "Gagal memperbarui daftar agenda.",
+      });
+    }
+  },
+
+  controlBoardTimer: async (roomId, action) => {
+    set({ error: null });
+    try {
+      const data = await apiPost<BoardTimerControlResponse>(
+        `/v1/rooms/${encodeURIComponent(roomId)}/timer`,
+        { action },
+      );
+      set((state) => ({
+        rooms: updateSingleRoom(state.rooms, roomId, (room) => ({
+          ...room,
+          phase: data.phase,
+          timerStartedAt: data.timer_started_at,
+          timerElapsedMs: data.timer_elapsed_ms,
+          timerRunning: data.timer_running,
+          ...(action === "end" ? { isProcessing: false, activeSpeakers: [] } : {}),
+        })),
+      }));
+    } catch (error) {
+      set({
+        error:
+          error instanceof Error
+            ? error.message
+            : "Gagal mengubah status timer rapat.",
+      });
+    }
+  },
+
+  requestBoardVote: async (roomId, topic) => {
+    set((state) => ({
+      isVoting: { ...state.isVoting, [roomId]: true },
+      error: null,
+    }));
+
+    try {
+      const data = await apiPost<BoardVoteResponse>(
+        `/v1/rooms/${encodeURIComponent(roomId)}/vote`,
+        topic?.trim() ? { topic: topic.trim() } : {},
+      );
+
+      // Ensure message appears even if WS event hasn't arrived yet (idempotent by id)
+      set((state) => {
+        const existingList = state.roomMessages[roomId] ?? [];
+        if (existingList.some((m) => m.id === data.message_id)) {
+          return state;
+        }
+        const vc = data.vote_card;
+        const text = `Hasil Voting Direksi (${vc.topic}): ${vc.counts.approve} Setuju, ${vc.counts.conditional} Bersyarat, ${vc.counts.reject} Tidak Setuju. ${vc.summary}`;
+        const voteMsg: ChatMessageItem = {
+          id: data.message_id,
+          room_id: roomId,
+          sender_type: "ai",
+          sender_id: "moderator",
+          reply_to_message_id: null,
+          display_bubbles: [text.slice(0, 280)],
+          canonical_text: text,
+          place_card: null,
+          vote_card: vc,
+          reactions: [],
+          created_at: data.created_at,
+          delivery_status: "sent",
+        };
+        return {
+          roomMessages: {
+            ...state.roomMessages,
+            [roomId]: [...existingList, voteMsg],
+          },
+          rooms: appendRoomMessage(
+            state.rooms,
+            toRoomMessage(voteMsg),
+            state.activeRoomId,
+          ),
+        };
+      });
+
+      return data;
+    } catch (error) {
+      set({
+        error:
+          error instanceof Error
+            ? error.message
+            : "Gagal meminta voting direksi.",
+      });
+      return null;
+    } finally {
+      set((state) => ({
+        isVoting: { ...state.isVoting, [roomId]: false },
+      }));
     }
   },
 
@@ -630,6 +947,25 @@ export const useChatStore = create<ChatState>((set, get) => ({
         `/v1/rooms/${encodeURIComponent(roomId)}/minutes`,
         {},
       );
+      set((state) => {
+        const existing = state.minutesArchive[roomId] ?? [];
+        const newItem: BoardMinutesArchiveItem = {
+          message_id: data.message_id,
+          markdown: data.markdown,
+          agenda: data.agenda ?? state.rooms[roomId]?.agenda ?? "",
+          created_at: data.created_at,
+        };
+        const deduped = [
+          newItem,
+          ...existing.filter((item) => item.message_id !== data.message_id),
+        ];
+        return {
+          minutesArchive: {
+            ...state.minutesArchive,
+            [roomId]: deduped,
+          },
+        };
+      });
       return data;
     } catch (error) {
       set({
@@ -644,7 +980,41 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }
   },
 
+  loadMinutesArchive: async (roomId) => {
+    set((state) => ({
+      isLoadingMinutesArchive: {
+        ...state.isLoadingMinutesArchive,
+        [roomId]: true,
+      },
+    }));
+    try {
+      const data = await apiGet<BoardMinutesListResponse>(
+        `/v1/rooms/${encodeURIComponent(roomId)}/minutes`,
+      );
+      set((state) => ({
+        minutesArchive: {
+          ...state.minutesArchive,
+          [roomId]: data.items,
+        },
+        isLoadingMinutesArchive: {
+          ...state.isLoadingMinutesArchive,
+          [roomId]: false,
+        },
+      }));
+      return data.items;
+    } catch {
+      set((state) => ({
+        isLoadingMinutesArchive: {
+          ...state.isLoadingMinutesArchive,
+          [roomId]: false,
+        },
+      }));
+      return get().minutesArchive[roomId] ?? [];
+    }
+  },
+
   setReplyTarget: (message) => set({ replyTarget: message }),
+  clearError: () => set({ error: null }),
 
   syncLocation: async (coords) => {
     set({ isSyncingLocation: true });
@@ -945,6 +1315,59 @@ export const useChatStore = create<ChatState>((set, get) => ({
         return;
       }
 
+      case "board.vote": {
+        const {
+          message_id,
+          speaker_id,
+          speaker_name,
+          text,
+          vote_card,
+          created_at,
+        } = event.payload;
+
+        set((state) => {
+          const existingList = state.roomMessages[roomId] ?? [];
+          if (existingList.some((m) => m.id === message_id)) {
+            return state;
+          }
+          const newMessage: ChatMessageItem = {
+            id: message_id,
+            room_id: roomId,
+            sender_type: "ai",
+            sender_id: speaker_id,
+            reply_to_message_id: null,
+            display_bubbles: [text.slice(0, 280)],
+            canonical_text: text,
+            place_card: null,
+            vote_card,
+            reactions: [],
+            created_at,
+            delivery_status: "sent",
+          };
+          const roomMsg: RoomMessage = {
+            id: message_id,
+            roomId,
+            senderId: speaker_id,
+            senderName: resolveSenderName(speaker_id, "ai") || speaker_name,
+            content: text,
+            timestamp: new Date(created_at).getTime(),
+            isStreaming: false,
+          };
+          return {
+            roomMessages: {
+              ...state.roomMessages,
+              [roomId]: [...existingList, newMessage],
+            },
+            rooms: appendRoomMessage(
+              state.rooms,
+              roomMsg,
+              state.activeRoomId,
+            ),
+          };
+        });
+        return;
+      }
+
       case "message.reaction": {
         const { target_message_id, speaker_id, emoji } = event.payload;
         set((state) => {
@@ -1016,6 +1439,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
       replyTarget: null,
       error: null,
       isGeneratingMinutes: {},
+      isVoting: {},
+      isManagingRoom: false,
+      minutesArchive: {},
+      isLoadingMinutesArchive: {},
     });
   },
 }));

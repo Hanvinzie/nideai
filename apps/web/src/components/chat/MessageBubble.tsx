@@ -1,8 +1,13 @@
 "use client";
 
 import { AlertCircle, Check, Clock, CornerUpLeft } from "lucide-react";
-import type { PlaceCard as PlaceCardType, Reaction } from "@app/shared-contracts";
+import type {
+  BoardVoteCard,
+  PlaceCard as PlaceCardType,
+  Reaction,
+} from "@app/shared-contracts";
 import type { ChatMessageItem } from "@/stores/chat.store";
+import { BoardDecisionCard } from "./BoardDecisionCard";
 import { PlaceCard } from "./PlaceCard";
 import {
   formatClockTime,
@@ -30,6 +35,7 @@ type MessageBubbleProps = {
   quotedSenderName: string | null;
   quotedSenderColor: string | null;
   placeCard: PlaceCardType | null;
+  voteCard?: BoardVoteCard | null;
   reactions: readonly Reaction[];
   personaMap: ReadonlyMap<string, PersonaVisual>;
   isHighlighted: boolean;
@@ -80,6 +86,7 @@ export function MessageBubble({
   quotedSenderName,
   quotedSenderColor,
   placeCard,
+  voteCard = null,
   reactions,
   personaMap,
   isHighlighted,
@@ -213,16 +220,27 @@ export function MessageBubble({
               </button>
             )}
 
-            {/* Message text */}
-            <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
-              {text}
-              {message.isStreaming && (
-                <span
-                  aria-label="Sedang mengetik"
-                  className="ml-1 inline-block h-3.5 w-1.5 animate-pulse rounded-xs bg-current align-middle opacity-70"
-                />
-              )}
-            </p>
+            {/* Message text (when a vote card is attached, render concise intro + structured Decision Card) */}
+            {!(isLastBubbleOfMessage && voteCard) ? (
+              <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                {text}
+                {message.isStreaming && (
+                  <span
+                    aria-label="Sedang mengetik"
+                    className="ml-1 inline-block h-3.5 w-1.5 animate-pulse rounded-xs bg-current align-middle opacity-70"
+                  />
+                )}
+              </p>
+            ) : (
+              <p className="text-[13px] text-zinc-600 dark:text-zinc-300">
+                Berikut rekapitulasi suara resmi Direksi untuk Chairman:
+              </p>
+            )}
+
+            {/* Board Meeting Decision Card */}
+            {isLastBubbleOfMessage && voteCard && (
+              <BoardDecisionCard voteCard={voteCard} personaMap={personaMap} />
+            )}
 
             {/* Google Maps PlaceCard */}
             {isLastBubbleOfMessage && placeCard && (

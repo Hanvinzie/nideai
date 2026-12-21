@@ -4,6 +4,7 @@ import {
   AnySpeakerIdSchema,
   BoardMeetingPhaseSchema,
   BoardRoleIdSchema,
+  BoardVoteCardSchema,
 } from "./board.schema.js";
 import { PersonaIdSchema } from "./persona.schema.js";
 
@@ -176,6 +177,23 @@ export const WsBoardStateEventSchema = z.object({
 });
 export type WsBoardStateEvent = z.infer<typeof WsBoardStateEventSchema>;
 
+export const WsBoardVotePayloadSchema = z.object({
+  room_id: z.string().uuid(),
+  message_id: z.string().uuid(),
+  speaker_id: BoardRoleIdSchema,
+  speaker_name: z.string().min(1).max(60),
+  text: z.string().min(1).max(2000),
+  vote_card: BoardVoteCardSchema,
+  created_at: z.string().datetime(),
+});
+export type WsBoardVotePayload = z.infer<typeof WsBoardVotePayloadSchema>;
+
+export const WsBoardVoteEventSchema = z.object({
+  type: z.literal("board.vote"),
+  payload: WsBoardVotePayloadSchema,
+});
+export type WsBoardVoteEvent = z.infer<typeof WsBoardVoteEventSchema>;
+
 export const WsServerEventSchema = z.discriminatedUnion("type", [
   WsPongEventSchema,
   WsMessageAckEventSchema,
@@ -183,6 +201,7 @@ export const WsServerEventSchema = z.discriminatedUnion("type", [
   WsMessageBubbleEventSchema,
   WsStreamChunkEventSchema,
   WsBoardStateEventSchema,
+  WsBoardVoteEventSchema,
   WsMessageReactionEventSchema,
   WsTurnCancelledEventSchema,
 ]);

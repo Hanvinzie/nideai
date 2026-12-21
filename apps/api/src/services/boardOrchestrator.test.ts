@@ -5,6 +5,7 @@ import {
   BOARD_INTER_SPEAKER_DELAY_MS,
   BOARD_PRE_MODERATOR_DELAY_MS,
   appendBoardMessage,
+  controlBoardTimer,
   detectMeetingStartCommand,
   detectModeratorTimerCommand,
   extractBoardMentions,
@@ -14,11 +15,13 @@ import {
   normalizeSelectedSpeakers,
   removeBoardRoomRuntime,
   runBoardCycle,
+  runBoardVote,
   sanitizeBoardChatText,
   selectRelevantSpeakers,
   stopBoardCycle,
   type BoardMessage,
 } from "./boardOrchestrator.js";
+import { inferRoomTypeFromTitle } from "../modules/rooms/rooms.service.js";
 
 describe("boardOrchestrator relevance scoring", () => {
   it("caps selection at 2 and excludes moderator/chairman", () => {
@@ -487,5 +490,145 @@ describe("boardOrchestrator @mention direct targeting", () => {
     assert.match(receivedPrompts[1] ?? "", /JANGAN diulang/i);
     assert.match(receivedPrompts[1] ?? "", /Keychron K2/);
     removeBoardRoomRuntime(roomId);
+  });
+});
+
+describe("Board Meeting Pro features (Voting, Timer API, Multi-Room)", () => {
+  it("controls meeting timer lifecycle directly via controlBoardTimer", async () => {
+    const roomId = "test-board-pro-timer-1";
+    removeBoardRoomRuntime(roomId);
+    const events: string[] = [];
+    getOrCreateBoardRoom(roomId, (e) => events.push(e.type));
+    appendBoardMessage(roomId, {
+      id: "t1",
+      roomId,
+      senderId: "chairman",
+      senderName: "Chairman",
+      content: "Mulai bahas budget Q3",
+      timestamp: 1000,
+    });
+
+    let now = 10_000;
+    const opts = {
+      nowFn: () => now,
+      saveMetaFn: async () => undefined,
+    };
+
+    const started = await controlBoardTimer(roomId, "start", opts);
+    assert.equal(started.phase, "in_progress");
+    assert.equal(started.timerRunning, true);
+    assert.equal(started.timerElapsedMs, 0);
+
+    now = 40_000; // +30s
+    const paused = await controlBoardTimer(roomId, "pause", opts);
+    assert.equal(paused.phase, "paused");
+    assert.equal(paused.timerRunning, false);
+    assert.equal(paused.timerElapsedMs, 30_000);
+
+    now = 50_000;
+    const resumed = await controlBoardTimer(roomId, "resume", opts);
+    assert.equal(resumed.phase, "in_progress");
+    assert.equal(resumed.timerRunning, true);
+    assert.equal(resumed.timerElapsedMs, 30_000);
+
+    now = 65_000; // +15s = 45s total
+    const ended = await controlBoardTimer(roomId, "end", opts);
+    assert.equal(ended.phase, "ended");
+    assert.equal(ended.timerRunning, false);
+    assert.equal(ended.timerElapsedMs, 45_000);
+
+    const reset = await controlBoardTimer(roomId, "reset", opts);
+    assert.equal(reset.timerElapsedMs, 0);
+    assert.equal(reset.timerRunning, false);
+    assert.ok(events.includes("board.state"));
+
+    removeBoardRoomRuntime(roomId);
+  });
+
+  it("runs structured C-suite voting with LLM JSON and broadcasts board.vote", async () => {
+    const roomId = "test-board-pro-vote-1";
+    removeBoardRoomRuntime(roomId);
+    const emittedEvents: Array<{ type: string }> = [];
+    const persistedMeta: Array<Record<string, unknown> | undefined> = [];
+    getOrCreateBoardRoom(roomId, (e) => emittedEvents.push(e));
+    appendBoardMessage(roomId, {
+      id: "v1",
+      roomId,
+      senderId: "chairman",
+      senderName: "Chairman",
+      content: "Apakah kita beli laptop MacBook Pro M4 atau ThinkPad X1?",
+      timestamp: 2000,
+    });
+
+    const result = await runBoardVote(roomId, "Beli MacBook Pro M4", {
+      saveMetaFn: async () => undefined,
+      persistMessage: async (_msg, meta) => {
+        persistedMeta.push(meta);
+      },
+      voteClient: {
+        async castVotes() {
+          return JSON.stringify({
+            topic: "Beli MacBook Pro M4",
+            summary: "Mayoritas mendukung dengan catatan kontrol anggaran.",
+            votes: [
+              { role_id: "ceo", stance: "approve", reason: "Mendukung produktivitas jangka panjang." },
+              { role_id: "cfo", stance: "conditional", reason: "Setuju jika cicilan 0% dan di bawah pagu." },
+              { role_id: "cto", stance: "approve", reason: "Performa chip dan baterai sangat unggul." },
+              { role_id: "cmo", stance: "approve", reason: "Kualitas layar dan estetika sangat memuaskan." },
+              { role_id: "coo", stance: "conditional", reason: "Pastikan adaptor dan garansi resmi tersedia." },
+              { role_id: "ciso", stance: "reject", reason: "Perlu audit kompatibilitas software keamanan dulu." },
+            ],
+          });
+        },
+      },
+    });
+
+    assert.equal(result.voteCard.topic, "Beli MacBook Pro M4");
+    assert.deepEqual(result.voteCard.counts, {
+      approve: 3,
+      conditional: 2,
+      reject: 1,
+    });
+    assert.equal(result.voteCard.votes.length, 6);
+    assert.ok(emittedEvents.some((e) => e.type === "board.vote"));
+    assert.equal(persistedMeta[0]?.kind, "board_vote");
+
+    removeBoardRoomRuntime(roomId);
+  });
+
+  it("falls back deterministically when voteClient is unavailable", async () => {
+    const roomId = "test-board-pro-vote-fallback";
+    removeBoardRoomRuntime(roomId);
+    getOrCreateBoardRoom(roomId);
+    appendBoardMessage(roomId, {
+      id: "vf1",
+      roomId,
+      senderId: "chairman",
+      senderName: "Chairman",
+      content: "Ekspansi cabang baru",
+      timestamp: 3000,
+    });
+
+    const result = await runBoardVote(roomId, undefined, {
+      voteClient: null,
+      persistMessage: async () => undefined,
+    });
+
+    assert.equal(result.voteCard.votes.length, 6);
+    assert.equal(
+      result.voteCard.counts.approve +
+        result.voteCard.counts.conditional +
+        result.voteCard.counts.reject,
+      6,
+    );
+    removeBoardRoomRuntime(roomId);
+  });
+
+  it("classifies custom Board Meeting rooms separately from Grup Tongkrongan", () => {
+    assert.equal(inferRoomTypeFromTitle("Grup Tongkrongan"), "tongkrongan");
+    assert.equal(inferRoomTypeFromTitle("  grup tongkrongan "), "tongkrongan");
+    assert.equal(inferRoomTypeFromTitle("Board Meeting"), "board_meeting");
+    assert.equal(inferRoomTypeFromTitle("Rapat Strategi Q3"), "board_meeting");
+    assert.equal(inferRoomTypeFromTitle("Evaluasi Beli Mobil"), "board_meeting");
   });
 });

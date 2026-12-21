@@ -3,11 +3,21 @@ import {
   ApiErrorResponseSchema,
   BoardAgendaRequestSchema,
   BoardAgendaResponseSchema,
+  BoardAgendasUpdateRequestSchema,
+  BoardMinutesListResponseSchema,
   BoardMinutesResponseSchema,
   BoardStopResponseSchema,
+  BoardTimerControlRequestSchema,
+  BoardTimerControlResponseSchema,
+  BoardVoteRequestSchema,
+  BoardVoteResponseSchema,
   BootstrapResponseSchema,
+  CreateRoomRequestSchema,
+  DeleteRoomResponseSchema,
   GetMessagesQuerySchema,
   GetMessagesResponseSchema,
+  RoomSummarySchema,
+  UpdateRoomRequestSchema,
   createApiSuccessSchema,
 } from "@app/shared-contracts";
 import type { AppEnv } from "../../app.js";
@@ -216,6 +226,187 @@ const generateMinutesRoute = createRoute({
   },
 });
 
+const listMinutesRoute = createRoute({
+  method: "get",
+  path: "/v1/rooms/{roomId}/minutes",
+  tags: ["Rooms"],
+  summary: "List archived Markdown meeting minutes for a Board Meeting room",
+  middleware: [requireAuth] as const,
+  request: {
+    params: RoomIdParamsSchema,
+  },
+  responses: {
+    200: {
+      description: "Archived meeting minutes list",
+      content: {
+        "application/json": {
+          schema: createApiSuccessSchema(BoardMinutesListResponseSchema),
+        },
+      },
+    },
+  },
+});
+
+const createRoomRoute = createRoute({
+  method: "post",
+  path: "/v1/rooms",
+  tags: ["Rooms"],
+  summary: "Create a new custom Board Meeting room",
+  middleware: [requireAuth] as const,
+  request: {
+    body: {
+      content: {
+        "application/json": {
+          schema: CreateRoomRequestSchema,
+        },
+      },
+    },
+  },
+  responses: {
+    201: {
+      description: "Room created",
+      content: {
+        "application/json": {
+          schema: createApiSuccessSchema(RoomSummarySchema),
+        },
+      },
+    },
+  },
+});
+
+const updateRoomRoute = createRoute({
+  method: "patch",
+  path: "/v1/rooms/{roomId}",
+  tags: ["Rooms"],
+  summary: "Rename a Board Meeting room",
+  middleware: [requireAuth] as const,
+  request: {
+    params: RoomIdParamsSchema,
+    body: {
+      content: {
+        "application/json": {
+          schema: UpdateRoomRequestSchema,
+        },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: "Room renamed",
+      content: {
+        "application/json": {
+          schema: createApiSuccessSchema(RoomSummarySchema),
+        },
+      },
+    },
+  },
+});
+
+const deleteRoomRoute = createRoute({
+  method: "delete",
+  path: "/v1/rooms/{roomId}",
+  tags: ["Rooms"],
+  summary: "Delete a custom Board Meeting room",
+  middleware: [requireAuth] as const,
+  request: {
+    params: RoomIdParamsSchema,
+  },
+  responses: {
+    200: {
+      description: "Room deleted",
+      content: {
+        "application/json": {
+          schema: createApiSuccessSchema(DeleteRoomResponseSchema),
+        },
+      },
+    },
+  },
+});
+
+const updateAgendasRoute = createRoute({
+  method: "post",
+  path: "/v1/rooms/{roomId}/agendas",
+  tags: ["Rooms"],
+  summary: "Replace Board Meeting agenda checklist items",
+  middleware: [requireAuth] as const,
+  request: {
+    params: RoomIdParamsSchema,
+    body: {
+      content: {
+        "application/json": {
+          schema: BoardAgendasUpdateRequestSchema,
+        },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: "Agenda items updated",
+      content: {
+        "application/json": {
+          schema: createApiSuccessSchema(BoardAgendaResponseSchema),
+        },
+      },
+    },
+  },
+});
+
+const controlTimerRoute = createRoute({
+  method: "post",
+  path: "/v1/rooms/{roomId}/timer",
+  tags: ["Rooms"],
+  summary: "Control Board Meeting timer and phase (start, pause, resume, reset, end)",
+  middleware: [requireAuth] as const,
+  request: {
+    params: RoomIdParamsSchema,
+    body: {
+      content: {
+        "application/json": {
+          schema: BoardTimerControlRequestSchema,
+        },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: "Updated timer state",
+      content: {
+        "application/json": {
+          schema: createApiSuccessSchema(BoardTimerControlResponseSchema),
+        },
+      },
+    },
+  },
+});
+
+const runVoteRoute = createRoute({
+  method: "post",
+  path: "/v1/rooms/{roomId}/vote",
+  tags: ["Rooms"],
+  summary: "Request structured C-suite voting decision card",
+  middleware: [requireAuth] as const,
+  request: {
+    params: RoomIdParamsSchema,
+    body: {
+      content: {
+        "application/json": {
+          schema: BoardVoteRequestSchema,
+        },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: "Board vote result",
+      content: {
+        "application/json": {
+          schema: createApiSuccessSchema(BoardVoteResponseSchema),
+        },
+      },
+    },
+  },
+});
+
 export function createRoomsRouter(
   defaultHook?: NonNullable<
     ConstructorParameters<typeof OpenAPIHono<AppEnv>>[0]
@@ -265,6 +456,63 @@ export function createRoomsRouter(
     const auth = getAuth(c);
     const { roomId } = c.req.valid("param");
     const data = await roomsService.generateRoomMinutes(auth, roomId);
+    return c.json({ data }, 200);
+  });
+
+  router.openapi(listMinutesRoute, async (c) => {
+    const auth = getAuth(c);
+    const { roomId } = c.req.valid("param");
+    const data = await roomsService.listRoomMinutes(auth, roomId);
+    return c.json({ data }, 200);
+  });
+
+  router.openapi(createRoomRoute, async (c) => {
+    const auth = getAuth(c);
+    const body = c.req.valid("json");
+    const data = await roomsService.createBoardRoom(auth, body);
+    return c.json({ data }, 201);
+  });
+
+  router.openapi(updateRoomRoute, async (c) => {
+    const auth = getAuth(c);
+    const { roomId } = c.req.valid("param");
+    const body = c.req.valid("json");
+    const data = await roomsService.updateRoomTitle(auth, roomId, body.name);
+    return c.json({ data }, 200);
+  });
+
+  router.openapi(deleteRoomRoute, async (c) => {
+    const auth = getAuth(c);
+    const { roomId } = c.req.valid("param");
+    const data = await roomsService.deleteBoardRoom(auth, roomId);
+    return c.json({ data }, 200);
+  });
+
+  router.openapi(updateAgendasRoute, async (c) => {
+    const auth = getAuth(c);
+    const { roomId } = c.req.valid("param");
+    const body = c.req.valid("json");
+    const data = await roomsService.updateBoardAgendas(auth, roomId, body.agendas);
+    return c.json({ data }, 200);
+  });
+
+  router.openapi(controlTimerRoute, async (c) => {
+    const auth = getAuth(c);
+    const { roomId } = c.req.valid("param");
+    const body = c.req.valid("json");
+    const data = await roomsService.controlBoardRoomTimer(
+      auth,
+      roomId,
+      body.action,
+    );
+    return c.json({ data }, 200);
+  });
+
+  router.openapi(runVoteRoute, async (c) => {
+    const auth = getAuth(c);
+    const { roomId } = c.req.valid("param");
+    const body = c.req.valid("json");
+    const data = await roomsService.runBoardRoomVote(auth, roomId, body.topic);
     return c.json({ data }, 200);
   });
 

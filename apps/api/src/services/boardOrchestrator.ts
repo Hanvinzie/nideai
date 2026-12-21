@@ -4,8 +4,13 @@ import { Prisma } from "@prisma/client";
 import type {
   BoardAiRoleId,
   BoardMeetingPhase,
+  BoardMinutesArchiveItem,
   BoardRoleId,
   BoardSelectableRoleId,
+  BoardTimerAction,
+  BoardVoteCard,
+  BoardVoteEntry,
+  BoardVoteStance,
   WsServerEvent,
 } from "@app/shared-contracts";
 import {
@@ -59,6 +64,15 @@ export interface BoardPersistedMeta {
 
 export interface BoardAgendaPlannerClient {
   planAgendas(params: {
+    systemInstruction: string;
+    userPrompt: string;
+    model: string;
+    signal?: AbortSignal;
+  }): Promise<string>;
+}
+
+export interface BoardVoteClient {
+  castVotes(params: {
     systemInstruction: string;
     userPrompt: string;
     model: string;
@@ -318,10 +332,14 @@ export async function loadBoardAgenda(roomId: string): Promise<string> {
 export async function setBoardAgenda(
   roomId: string,
   agenda: string,
+  emit?: (event: WsServerEvent) => void,
 ): Promise<string> {
   const trimmed = agenda.trim().slice(0, 500);
-  const room = getOrCreateBoardRoom(roomId);
+  const room = getOrCreateBoardRoom(roomId, emit);
   room.agenda = trimmed;
+  if (trimmed && room.agendas.length === 0) {
+    room.agendas = [trimmed.slice(0, 200)];
+  }
 
   try {
     if (redis.status === "wait") {
@@ -331,9 +349,117 @@ export async function setBoardAgenda(
   } catch {
     // Keep in-memory state if Redis is temporarily unavailable
   }
+  await saveBoardMeta(room);
 
   emitBoardState(room);
   return trimmed;
+}
+
+export async function setBoardAgendas(
+  roomId: string,
+  agendas: readonly string[],
+  emit?: (event: WsServerEvent) => void,
+): Promise<{ agenda: string; agendas: string[] }> {
+  const cleaned = agendas
+    .map((item) => item.trim().slice(0, 200))
+    .filter((item) => item.length > 0)
+    .slice(0, 8);
+  const room = await hydrateBoardRoomFromDb(roomId, emit);
+  room.agendas = cleaned;
+  room.agenda = cleaned.join("; ").slice(0, 500);
+
+  try {
+    if (redis.status === "wait") {
+      await redis.connect();
+    }
+    await redis.set(getAgendaRedisKey(roomId), room.agenda);
+  } catch {
+    // Keep in-memory state if Redis is unavailable
+  }
+  await saveBoardMeta(room);
+  emitBoardState(room);
+
+  return {
+    agenda: room.agenda,
+    agendas: [...room.agendas],
+  };
+}
+
+export async function controlBoardTimer(
+  roomId: string,
+  action: BoardTimerAction,
+  options: {
+    emit?: (event: WsServerEvent) => void;
+    nowFn?: () => number;
+    saveMetaFn?: (room: BoardRoomRuntime) => Promise<void>;
+  } = {},
+): Promise<{
+  phase: BoardMeetingPhase;
+  timerStartedAt: number | null;
+  timerElapsedMs: number;
+  timerRunning: boolean;
+}> {
+  const room = await hydrateBoardRoomFromDb(roomId, options.emit);
+  const nowMs = (options.nowFn ?? Date.now)();
+  const persistMeta = options.saveMetaFn ?? saveBoardMeta;
+
+  switch (action) {
+    case "start": {
+      if (room.phase === "planning" || room.phase === "ended") {
+        if (room.agendas.length === 0 && room.agenda.trim()) {
+          room.agendas = [room.agenda.trim().slice(0, 200)];
+        }
+        room.phase = "in_progress";
+        room.timerElapsedMs = 0;
+        room.timerStartedAt = nowMs;
+        room.timerRunning = true;
+      } else if (room.phase === "paused") {
+        room.phase = "in_progress";
+        room.timerStartedAt = nowMs;
+        room.timerRunning = true;
+      }
+      break;
+    }
+    case "pause": {
+      room.timerElapsedMs = getMeetingElapsedMs(room, nowMs);
+      room.timerStartedAt = null;
+      room.timerRunning = false;
+      if (room.phase === "in_progress") {
+        room.phase = "paused";
+      }
+      break;
+    }
+    case "resume": {
+      room.phase = "in_progress";
+      room.timerStartedAt = nowMs;
+      room.timerRunning = true;
+      break;
+    }
+    case "reset": {
+      room.timerElapsedMs = 0;
+      room.timerStartedAt = room.phase === "in_progress" ? nowMs : null;
+      room.timerRunning = room.phase === "in_progress";
+      break;
+    }
+    case "end": {
+      stopBoardCycle(roomId);
+      room.timerElapsedMs = getMeetingElapsedMs(room, nowMs);
+      room.timerStartedAt = null;
+      room.timerRunning = false;
+      room.phase = "ended";
+      break;
+    }
+  }
+
+  await persistMeta(room);
+  emitBoardState(room);
+
+  return {
+    phase: room.phase,
+    timerStartedAt: room.timerStartedAt,
+    timerElapsedMs: room.timerElapsedMs,
+    timerRunning: room.timerRunning,
+  };
 }
 
 export async function hydrateBoardRoomFromDb(
@@ -603,12 +729,17 @@ export type BoardCycleDeps = {
   selectorClient?: BoardLlmSelectorClient | null;
   streamClient?: BoardLlmStreamClient | null;
   agendaPlannerClient?: BoardAgendaPlannerClient | null;
+  voteClient?: BoardVoteClient | null;
   model?: string;
-  persistMessage?: (msg: BoardMessage) => Promise<void>;
+  persistMessage?: (
+    msg: BoardMessage,
+    metadata?: Record<string, unknown>,
+  ) => Promise<void>;
   saveMetaFn?: (room: BoardRoomRuntime) => Promise<void>;
   selectSpeakersFn?: typeof selectRelevantSpeakers;
   sleepFn?: (ms: number, signal: AbortSignal) => Promise<void>;
   nowFn?: () => number;
+  emit?: (event: WsServerEvent) => void;
 };
 
 const AGENDA_PLANNER_SCHEMA: Schema = {
@@ -885,7 +1016,10 @@ function formatAgendaList(agendas: readonly string[]): string {
   return agendas.map((item, idx) => `${idx + 1}. ${item}`).join("\n");
 }
 
-async function defaultPersistBoardMessage(msg: BoardMessage): Promise<void> {
+async function defaultPersistBoardMessage(
+  msg: BoardMessage,
+  metadata?: Record<string, unknown>,
+): Promise<void> {
   const createdAt = new Date(msg.timestamp);
   const preview = msg.content.trim().slice(0, 280) || " ";
 
@@ -899,6 +1033,7 @@ async function defaultPersistBoardMessage(msg: BoardMessage): Promise<void> {
       displayBubbles: [preview] as Prisma.InputJsonValue,
       canonicalText: msg.content,
       reactions: [] as Prisma.InputJsonValue,
+      ...(metadata ? { metadata: metadata as Prisma.InputJsonValue } : {}),
       createdAt,
     },
   });
@@ -932,6 +1067,7 @@ async function generateSingleAiTurn(
   options: {
     preserveMarkdown?: boolean;
     priorCycleTurns?: readonly BoardMessage[];
+    metadata?: Record<string, unknown>;
   } = {},
 ): Promise<BoardMessage | null> {
   if (signal.aborted) {
@@ -1080,7 +1216,7 @@ async function generateSingleAiTurn(
   });
 
   appendBoardMessage(roomId, completedMessage);
-  await persistMessage(completedMessage);
+  await persistMessage(completedMessage, options.metadata);
 
   return completedMessage;
 }
@@ -1462,8 +1598,13 @@ export function stopBoardCycle(roomId: string): boolean {
 export async function generateBoardMinutes(
   roomId: string,
   deps: BoardCycleDeps = {},
-): Promise<{ messageId: string; markdown: string; createdAt: string }> {
-  const room = await hydrateBoardRoomFromDb(roomId);
+): Promise<{
+  messageId: string;
+  markdown: string;
+  agenda: string;
+  createdAt: string;
+}> {
+  const room = await hydrateBoardRoomFromDb(roomId, deps.emit);
   const controller = new AbortController();
   const prevProcessing = room.isProcessing;
   room.isProcessing = true;
@@ -1472,6 +1613,16 @@ export async function generateBoardMinutes(
 
   try {
     const durationLabel = formatDurationIndonesian(getMeetingElapsedMs(room));
+    const minutesAgenda =
+      room.agendas.length > 0
+        ? room.agendas.join("; ").slice(0, 500)
+        : room.agenda.trim().slice(0, 500);
+    const minutesMetadata: Record<string, unknown> = {
+      kind: "board_minutes",
+      agenda: minutesAgenda,
+      duration_label: durationLabel,
+    };
+
     const minutesDirective = [
       "Susun notulen rapat dalam format Markdown yang sangat rapi berbentuk poin-poin singkat (bullet list `- `), bukan paragraf panjang.",
       "Gunakan struktur bagian persis berikut:",
@@ -1492,13 +1643,14 @@ export async function generateBoardMinutes(
       minutesDirective,
       controller.signal,
       deps,
-      { preserveMarkdown: true },
+      { preserveMarkdown: true, metadata: minutesMetadata },
     );
 
     if (msg) {
       return {
         messageId: msg.id,
         markdown: msg.content,
+        agenda: minutesAgenda,
         createdAt: new Date(msg.timestamp).toISOString(),
       };
     }
@@ -1537,7 +1689,7 @@ export async function generateBoardMinutes(
     };
     const persistMessage = deps.persistMessage ?? defaultPersistBoardMessage;
     appendBoardMessage(roomId, fallbackMsg);
-    await persistMessage(fallbackMsg);
+    await persistMessage(fallbackMsg, minutesMetadata);
     room.emit({
       type: "message.chunk",
       payload: {
@@ -1554,7 +1706,351 @@ export async function generateBoardMinutes(
     return {
       messageId: fallbackMsg.id,
       markdown: fallbackMarkdown,
+      agenda: minutesAgenda,
       createdAt: new Date(fallbackMsg.timestamp).toISOString(),
+    };
+  } finally {
+    room.isProcessing = prevProcessing && Boolean(room.abortController);
+    room.activeSpeakers = [];
+    emitBoardState(room);
+  }
+}
+
+export async function listBoardMinutes(
+  roomId: string,
+): Promise<BoardMinutesArchiveItem[]> {
+  const rows = await prisma.message.findMany({
+    where: {
+      roomId,
+      senderType: "ai",
+      senderId: "secretary",
+    },
+    orderBy: { createdAt: "desc" },
+    take: 30,
+    select: {
+      id: true,
+      canonicalText: true,
+      metadata: true,
+      createdAt: true,
+    },
+  });
+
+  const items: BoardMinutesArchiveItem[] = [];
+  for (const row of rows) {
+    const meta =
+      row.metadata && typeof row.metadata === "object" && !Array.isArray(row.metadata)
+        ? (row.metadata as Record<string, unknown>)
+        : null;
+    const isTaggedMinutes = meta?.kind === "board_minutes";
+    const looksLikeMinutes = /^\s*#\s*Notulen\s+Rapat/i.test(row.canonicalText);
+    if (!isTaggedMinutes && !looksLikeMinutes) {
+      continue;
+    }
+    const agenda =
+      typeof meta?.agenda === "string" ? meta.agenda.slice(0, 500) : "";
+    items.push({
+      message_id: row.id,
+      markdown: row.canonicalText,
+      agenda,
+      created_at: row.createdAt.toISOString(),
+    });
+  }
+  return items;
+}
+
+const VOTING_BOARD_ROLES: readonly BoardSelectableRoleId[] = [
+  "ceo",
+  "cfo",
+  "cto",
+  "cmo",
+  "coo",
+  "ciso",
+];
+
+const BOARD_VOTE_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    topic: { type: Type.STRING },
+    summary: { type: Type.STRING },
+    votes: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          role_id: {
+            type: Type.STRING,
+            enum: [...VOTING_BOARD_ROLES],
+          },
+          stance: {
+            type: Type.STRING,
+            enum: ["approve", "conditional", "reject"],
+          },
+          reason: { type: Type.STRING },
+        },
+        required: ["role_id", "stance", "reason"],
+      },
+    },
+  },
+  required: ["topic", "summary", "votes"],
+};
+
+export function createGeminiVoteClient(
+  apiKey: string | undefined = env.GEMINI_API_KEY,
+): BoardVoteClient | null {
+  const trimmedKey = apiKey?.trim();
+  if (!trimmedKey) {
+    return null;
+  }
+  const ai = new GoogleGenAI({ apiKey: trimmedKey });
+  return {
+    async castVotes({ systemInstruction, userPrompt, model, signal }) {
+      const response = await ai.models.generateContent({
+        model,
+        contents: userPrompt,
+        config: {
+          systemInstruction,
+          responseMimeType: "application/json",
+          responseSchema: BOARD_VOTE_SCHEMA,
+          temperature: 0.45,
+          maxOutputTokens: 768,
+          abortSignal: signal,
+        },
+      });
+      return response.text ?? "";
+    },
+  };
+}
+
+function buildDeterministicFallbackVotes(
+  topic: string,
+  createdAtIso: string,
+): BoardVoteCard {
+  const fallbackEntries: BoardVoteEntry[] = [
+    {
+      role_id: "ceo",
+      speaker_name: getBoardSpeakerName("ceo"),
+      stance: "approve",
+      reason: "Arah ini selaras dengan prioritas jangka panjang; keputusan akhir tetap di tangan Chairman.",
+    },
+    {
+      role_id: "cfo",
+      speaker_name: getBoardSpeakerName("cfo"),
+      stance: "conditional",
+      reason: "Layak dijalankan asal batas anggaran dan biaya tersembunyi dikunci sejak awal.",
+    },
+    {
+      role_id: "cto",
+      speaker_name: getBoardSpeakerName("cto"),
+      stance: "approve",
+      reason: "Secara teknis realistis dieksekusi dengan spesifikasi dan keandalan yang memadai.",
+    },
+    {
+      role_id: "cmo",
+      speaker_name: getBoardSpeakerName("cmo"),
+      stance: "approve",
+      reason: "Memberi nilai guna dan pengalaman yang kuat dibandingkan opsi lain.",
+    },
+    {
+      role_id: "coo",
+      speaker_name: getBoardSpeakerName("coo"),
+      stance: "conditional",
+      reason: "Implementasi operasional mudah asal jadwal dan alur perawatan disiapkan rapi.",
+    },
+    {
+      role_id: "ciso",
+      speaker_name: getBoardSpeakerName("ciso"),
+      stance: "conditional",
+      reason: "Pastikan mitigasi risiko, privasi, dan rencana cadangan sudah disepakati.",
+    },
+  ];
+  return {
+    topic: topic.slice(0, 300),
+    summary:
+      "Mayoritas direksi cenderung mendukung dengan beberapa catatan mitigasi anggaran, operasional, dan risiko.",
+    counts: { approve: 3, conditional: 3, reject: 0 },
+    votes: fallbackEntries,
+    created_at: createdAtIso,
+  };
+}
+
+export async function runBoardVote(
+  roomId: string,
+  requestedTopic?: string,
+  deps: BoardCycleDeps = {},
+): Promise<{
+  messageId: string;
+  voteCard: BoardVoteCard;
+  createdAt: string;
+}> {
+  const room = await hydrateBoardRoomFromDb(roomId, deps.emit);
+  const controller = new AbortController();
+  const prevProcessing = room.isProcessing;
+  room.isProcessing = true;
+  room.activeSpeakers = ["moderator", ...VOTING_BOARD_ROLES];
+  emitBoardState(room);
+
+  const nowMs = (deps.nowFn ?? Date.now)();
+  const createdAtIso = new Date(nowMs).toISOString();
+
+  try {
+    const latestChairmanMsg = [...room.messages]
+      .reverse()
+      .find((m) => m.senderId === "chairman");
+    const resolvedTopic = (
+      requestedTopic?.trim() ||
+      room.agendas[0] ||
+      room.agenda.trim() ||
+      latestChairmanMsg?.content.trim() ||
+      "Keputusan rapat saat ini"
+    ).slice(0, 300);
+
+    const voteClient =
+      deps.voteClient !== undefined
+        ? deps.voteClient
+        : createGeminiVoteClient();
+
+    let voteCard: BoardVoteCard | null = null;
+
+    if (voteClient) {
+      const systemInstruction = [
+        "Kamu memfasilitasi pemungutan suara (voting) resmi Direksi untuk Chairman.",
+        "Berikan suara dari SEMUA 6 peran berikut sesuai karakter & bidang kritis masing-masing:",
+        "- ceo (Alexander): visioner, sintesis objektif, tanpa hak veto.",
+        "- cfo (Margaret): ketat soal budget, ROI, biaya tersembunyi.",
+        "- cto (Sebastian): teknis, spesifikasi, daya tahan, skeptis hype.",
+        "- cmo (Victoria): nilai guna, estetika, pengalaman pengguna/pasar.",
+        "- coo (Elizabeth): praktis, eksekusi harian, logistik, perawatan.",
+        "- ciso (Dominic): keamanan, privasi, risiko kegagalan.",
+        "Pilihan stance WAJIB salah satu dari: 'approve' (Setuju), 'conditional' (Bersyarat), 'reject' (Tidak Setuju).",
+        "Pastikan setiap alasan sangat ringkas (1 kalimat padat, maksimal 160 karakter, bahasa Indonesia profesional tanpa markdown).",
+        "Jangan seragamkan semua suara secara membabi buta; cerminkan perdebatan nyata dari riwayat obrolan.",
+        "Kembalikan HANYA JSON sesuai schema.",
+      ].join("\n");
+
+      const userPrompt = [
+        `Topik voting: ${resolvedTopic}`,
+        room.agendas.length > 0
+          ? `Agenda rapat:\n${formatAgendaList(room.agendas)}`
+          : "",
+        "",
+        "Riwayat obrolan terbaru:",
+        formatHistoryForPrompt(room.messages, 16),
+      ]
+        .filter(Boolean)
+        .join("\n");
+
+      try {
+        const raw = await voteClient.castVotes({
+          systemInstruction,
+          userPrompt,
+          model: deps.model ?? env.GEMINI_MODEL,
+          signal: controller.signal,
+        });
+        const parsed = JSON.parse(extractJsonText(raw)) as {
+          topic?: unknown;
+          summary?: unknown;
+          votes?: unknown;
+        };
+
+        if (Array.isArray(parsed.votes)) {
+          const seen = new Set<string>();
+          const normalizedVotes: BoardVoteEntry[] = [];
+          for (const item of parsed.votes) {
+            if (!item || typeof item !== "object") continue;
+            const rec = item as Record<string, unknown>;
+            const roleId = typeof rec.role_id === "string" ? rec.role_id : "";
+            const stance = rec.stance;
+            const reason =
+              typeof rec.reason === "string"
+                ? sanitizeBoardChatText(rec.reason).slice(0, 260)
+                : "";
+            if (
+              !VOTING_BOARD_ROLES.includes(roleId as BoardSelectableRoleId) ||
+              seen.has(roleId) ||
+              (stance !== "approve" &&
+                stance !== "conditional" &&
+                stance !== "reject") ||
+              !reason
+            ) {
+              continue;
+            }
+            seen.add(roleId);
+            normalizedVotes.push({
+              role_id: roleId as BoardSelectableRoleId,
+              speaker_name: getBoardSpeakerName(roleId as BoardSelectableRoleId),
+              stance: stance as BoardVoteStance,
+              reason,
+            });
+          }
+
+          if (normalizedVotes.length >= 3) {
+            const counts = { approve: 0, conditional: 0, reject: 0 };
+            for (const v of normalizedVotes) {
+              counts[v.stance] += 1;
+            }
+            const topicText =
+              typeof parsed.topic === "string" && parsed.topic.trim()
+                ? sanitizeBoardChatText(parsed.topic).slice(0, 300)
+                : resolvedTopic;
+            const summaryText =
+              typeof parsed.summary === "string" && parsed.summary.trim()
+                ? sanitizeBoardChatText(parsed.summary).slice(0, 380)
+                : `Hasil voting: ${counts.approve} setuju, ${counts.conditional} bersyarat, ${counts.reject} tidak setuju.`;
+            voteCard = {
+              topic: topicText,
+              summary: summaryText,
+              counts,
+              votes: normalizedVotes,
+              created_at: createdAtIso,
+            };
+          }
+        }
+      } catch (error) {
+        console.error("[board] vote generation failed, using fallback:", error);
+      }
+    }
+
+    if (!voteCard) {
+      voteCard = buildDeterministicFallbackVotes(resolvedTopic, createdAtIso);
+    }
+
+    const messageId = randomUUID();
+    const canonicalText = `Hasil Voting Direksi (${voteCard.topic}): ${voteCard.counts.approve} Setuju, ${voteCard.counts.conditional} Bersyarat, ${voteCard.counts.reject} Tidak Setuju. ${voteCard.summary}`;
+
+    const voteMessage: BoardMessage = {
+      id: messageId,
+      roomId,
+      senderId: "moderator",
+      senderName: BOARD_PERSONAS.moderator.name,
+      content: canonicalText,
+      timestamp: nowMs,
+      isStreaming: false,
+    };
+
+    const persistMessage = deps.persistMessage ?? defaultPersistBoardMessage;
+    appendBoardMessage(roomId, voteMessage);
+    await persistMessage(voteMessage, {
+      kind: "board_vote",
+      vote_card: voteCard,
+    });
+
+    room.emit({
+      type: "board.vote",
+      payload: {
+        room_id: roomId,
+        message_id: messageId,
+        speaker_id: "moderator",
+        speaker_name: BOARD_PERSONAS.moderator.name,
+        text: canonicalText,
+        vote_card: voteCard,
+        created_at: createdAtIso,
+      },
+    });
+
+    return {
+      messageId,
+      voteCard,
+      createdAt: createdAtIso,
     };
   } finally {
     room.isProcessing = prevProcessing && Boolean(room.abortController);

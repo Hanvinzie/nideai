@@ -1,13 +1,20 @@
 import type { Message as PrismaMessage, PrismaClient } from "@prisma/client";
 import type { Redis } from "ioredis";
 import {
+  BoardVoteCardSchema,
   PlaceCardSchema,
   ReactionSpeakerSchema,
   type AuthMode,
   type BoardAgendaResponse,
+  type BoardMinutesListResponse,
   type BoardMinutesResponse,
   type BoardStopResponse,
+  type BoardTimerAction,
+  type BoardTimerControlResponse,
+  type BoardVoteCard,
+  type BoardVoteResponse,
   type BootstrapResponse,
+  type DeleteRoomResponse,
   type GetMessagesResponse,
   type Message,
   type PlaceCard,
@@ -24,23 +31,28 @@ import type { AuthContext } from "../../middleware/auth.js";
 import {
   BOARD_MEETING_ROOM_TITLE,
   DEFAULT_MAX_REBUTTAL_ROUNDS,
+  controlBoardTimer,
   generateBoardMinutes,
   getBoardRoomRuntime,
+  listBoardMinutes,
   loadBoardAgenda,
   loadBoardMeta,
   removeBoardRoomRuntime,
+  runBoardVote,
   setBoardAgenda,
+  setBoardAgendas,
   stopBoardCycle,
 } from "../../services/boardOrchestrator.js";
 import { toUserPublic } from "../auth/index.js";
 import { maybeRunMaintenanceAsync } from "../maintenance/cleanup.service.js";
+import { broadcastToRoom } from "../ws/gateway.js";
 
 const DEFAULT_ROOM_TITLE = "Grup Tongkrongan";
 
 export function inferRoomTypeFromTitle(title: string): RoomType {
-  return title.trim().toLowerCase() === BOARD_MEETING_ROOM_TITLE.toLowerCase()
-    ? "board_meeting"
-    : "tongkrongan";
+  return title.trim().toLowerCase() === DEFAULT_ROOM_TITLE.toLowerCase()
+    ? "tongkrongan"
+    : "board_meeting";
 }
 
 function mapAuthMode(mode: Env["AUTH_MODE"]): AuthMode {
@@ -78,6 +90,18 @@ function parsePlaceCard(metadata: unknown): PlaceCard | null {
     return null;
   }
   const parsed = PlaceCardSchema.safeParse(candidate);
+  return parsed.success ? parsed.data : null;
+}
+
+function parseVoteCard(metadata: unknown): BoardVoteCard | null {
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) {
+    return null;
+  }
+  const candidate = (metadata as Record<string, unknown>).vote_card;
+  if (!candidate) {
+    return null;
+  }
+  const parsed = BoardVoteCardSchema.safeParse(candidate);
   return parsed.success ? parsed.data : null;
 }
 
@@ -119,6 +143,7 @@ function toMessageDto(record: PrismaMessage): Message {
     display_bubbles: parseDisplayBubbles(record.displayBubbles, record.canonicalText),
     canonical_text: record.canonicalText,
     place_card: parsePlaceCard(record.metadata),
+    vote_card: parseVoteCard(record.metadata),
     reactions: parseReactions(record.reactions),
     created_at: record.createdAt.toISOString(),
   };
@@ -150,10 +175,45 @@ export function createRoomsService(
   },
   redis: Pick<Redis, "del" | "connect"> & { status?: string } = defaultRedis,
 ) {
+  async function buildBoardRoomSummary(room: {
+    id: string;
+    title: string;
+    lastMessageAt: Date;
+    messages: Array<{ canonicalText: string }>;
+  }): Promise<RoomSummary> {
+    const [boardAgenda, boardMeta] = await Promise.all([
+      loadBoardAgenda(room.id),
+      loadBoardMeta(room.id),
+    ]);
+    const boardRuntime = getBoardRoomRuntime(room.id);
+
+    return {
+      id: room.id,
+      name: room.title || BOARD_MEETING_ROOM_TITLE,
+      type: "board_meeting",
+      agenda: boardRuntime?.agenda || boardMeta?.agenda || boardAgenda,
+      agendas: boardRuntime?.agendas ?? boardMeta?.agendas ?? [],
+      phase: boardRuntime?.phase ?? boardMeta?.phase ?? "planning",
+      timer_started_at:
+        boardRuntime?.timerStartedAt ?? boardMeta?.timerStartedAt ?? null,
+      timer_elapsed_ms:
+        boardRuntime?.timerElapsedMs ?? boardMeta?.timerElapsedMs ?? 0,
+      timer_running:
+        boardRuntime?.timerRunning ?? boardMeta?.timerRunning ?? false,
+      last_message_at: room.lastMessageAt.toISOString(),
+      last_message_preview:
+        room.messages[0]?.canonicalText.slice(0, 280) ?? null,
+      unread_count: 0,
+      current_rebuttal_round: boardRuntime?.currentRebuttalRound ?? 0,
+      max_rebuttal_rounds:
+        boardRuntime?.maxRebuttalRounds ?? DEFAULT_MAX_REBUTTAL_ROUNDS,
+    };
+  }
+
   async function ensureDefaultRooms(userId: string): Promise<RoomSummary[]> {
     const existingRooms = await prisma.room.findMany({
       where: { userId },
-      orderBy: [{ createdAt: "asc" }],
+      orderBy: [{ lastMessageAt: "desc" }, { createdAt: "asc" }],
       select: {
         id: true,
         title: true,
@@ -169,7 +229,7 @@ export function createRoomsService(
     let tongkrongan = existingRooms.find(
       (r) => inferRoomTypeFromTitle(r.title) === "tongkrongan",
     );
-    let boardMeeting = existingRooms.find(
+    const boardRoomsList = existingRooms.filter(
       (r) => inferRoomTypeFromTitle(r.title) === "board_meeting",
     );
 
@@ -188,7 +248,7 @@ export function createRoomsService(
       tongkrongan = { ...created, messages: [] };
     }
 
-    if (!boardMeeting) {
+    if (boardRoomsList.length === 0) {
       const created = await prisma.room.create({
         data: {
           userId,
@@ -200,52 +260,27 @@ export function createRoomsService(
           lastMessageAt: true,
         },
       });
-      boardMeeting = { ...created, messages: [] };
+      boardRoomsList.push({ ...created, messages: [] });
     }
 
-    const [boardAgenda, boardMeta] = await Promise.all([
-      loadBoardAgenda(boardMeeting.id),
-      loadBoardMeta(boardMeeting.id),
-    ]);
-    const boardRuntime = getBoardRoomRuntime(boardMeeting.id);
+    const boardSummaries = await Promise.all(
+      boardRoomsList.map((room) => buildBoardRoomSummary(room)),
+    );
 
-    const summaries: RoomSummary[] = [
-      {
-        id: boardMeeting.id,
-        name: BOARD_MEETING_ROOM_TITLE,
-        type: "board_meeting",
-        agenda: boardMeta?.agenda || boardAgenda,
-        agendas: boardRuntime?.agendas ?? boardMeta?.agendas ?? [],
-        phase: boardRuntime?.phase ?? boardMeta?.phase ?? "planning",
-        timer_started_at:
-          boardRuntime?.timerStartedAt ?? boardMeta?.timerStartedAt ?? null,
-        timer_elapsed_ms:
-          boardRuntime?.timerElapsedMs ?? boardMeta?.timerElapsedMs ?? 0,
-        timer_running:
-          boardRuntime?.timerRunning ?? boardMeta?.timerRunning ?? false,
-        last_message_at: boardMeeting.lastMessageAt.toISOString(),
-        last_message_preview:
-          boardMeeting.messages[0]?.canonicalText.slice(0, 280) ?? null,
-        unread_count: 0,
-        current_rebuttal_round: boardRuntime?.currentRebuttalRound ?? 0,
-        max_rebuttal_rounds:
-          boardRuntime?.maxRebuttalRounds ?? DEFAULT_MAX_REBUTTAL_ROUNDS,
-      },
-      {
-        id: tongkrongan.id,
-        name: tongkrongan.title || DEFAULT_ROOM_TITLE,
-        type: "tongkrongan",
-        agenda: "",
-        last_message_at: tongkrongan.lastMessageAt.toISOString(),
-        last_message_preview:
-          tongkrongan.messages[0]?.canonicalText.slice(0, 280) ?? null,
-        unread_count: 0,
-        current_rebuttal_round: 0,
-        max_rebuttal_rounds: 0,
-      },
-    ];
+    const tongkronganSummary: RoomSummary = {
+      id: tongkrongan.id,
+      name: tongkrongan.title || DEFAULT_ROOM_TITLE,
+      type: "tongkrongan",
+      agenda: "",
+      last_message_at: tongkrongan.lastMessageAt.toISOString(),
+      last_message_preview:
+        tongkrongan.messages[0]?.canonicalText.slice(0, 280) ?? null,
+      unread_count: 0,
+      current_rebuttal_round: 0,
+      max_rebuttal_rounds: 0,
+    };
 
-    return summaries;
+    return [...boardSummaries, tongkronganSummary];
   }
 
   async function ensureDefaultRoom(userId: string): Promise<string> {
@@ -423,16 +458,244 @@ export function createRoomsService(
     return room;
   }
 
+  async function createBoardRoom(
+    auth: AuthContext,
+    payload: { name: string; agenda?: string; agendas?: string[] },
+  ): Promise<RoomSummary> {
+    const cleanName = payload.name.trim().slice(0, 100);
+    if (!cleanName) {
+      throw new AppError(400, "VALIDATION_ERROR", "Nama rapat wajib diisi");
+    }
+    if (cleanName.toLowerCase() === DEFAULT_ROOM_TITLE.toLowerCase()) {
+      throw new AppError(
+        400,
+        "BAD_REQUEST",
+        `Nama "${DEFAULT_ROOM_TITLE}" khusus untuk grup tongkrongan`,
+      );
+    }
+
+    const existingCount = await prisma.room.count({
+      where: { userId: auth.userId },
+    });
+    if (existingCount >= 25) {
+      throw new AppError(
+        400,
+        "BAD_REQUEST",
+        "Batas maksimal ruang rapat tercapai (25 ruang). Hapus ruang lama terlebih dahulu.",
+      );
+    }
+
+    const created = await prisma.room.create({
+      data: {
+        userId: auth.userId,
+        title: cleanName,
+      },
+      select: {
+        id: true,
+        title: true,
+        lastMessageAt: true,
+      },
+    });
+
+    const initialAgendas =
+      payload.agendas && payload.agendas.length > 0
+        ? payload.agendas
+        : payload.agenda?.trim()
+          ? [payload.agenda.trim().slice(0, 200)]
+          : [];
+
+    if (initialAgendas.length > 0) {
+      await setBoardAgendas(created.id, initialAgendas, (event) =>
+        broadcastToRoom(created.id, event),
+      );
+    }
+
+    return buildBoardRoomSummary({ ...created, messages: [] });
+  }
+
+  async function updateRoomTitle(
+    auth: AuthContext,
+    roomId: string,
+    name: string,
+  ): Promise<RoomSummary> {
+    const room = await assertRoomOwnership(auth, roomId);
+    if (inferRoomTypeFromTitle(room.title) !== "board_meeting") {
+      throw new AppError(
+        400,
+        "BAD_REQUEST",
+        "Nama grup tongkrongan tidak dapat diubah",
+      );
+    }
+
+    const cleanName = name.trim().slice(0, 100);
+    if (!cleanName) {
+      throw new AppError(400, "VALIDATION_ERROR", "Nama rapat wajib diisi");
+    }
+    if (cleanName.toLowerCase() === DEFAULT_ROOM_TITLE.toLowerCase()) {
+      throw new AppError(
+        400,
+        "BAD_REQUEST",
+        `Nama "${DEFAULT_ROOM_TITLE}" khusus untuk grup tongkrongan`,
+      );
+    }
+
+    const updated = await prisma.room.update({
+      where: { id: room.id },
+      data: { title: cleanName },
+      select: {
+        id: true,
+        title: true,
+        lastMessageAt: true,
+        messages: {
+          orderBy: { createdAt: "desc" },
+          take: 1,
+          select: { canonicalText: true },
+        },
+      },
+    });
+
+    return buildBoardRoomSummary(updated);
+  }
+
+  async function deleteBoardRoom(
+    auth: AuthContext,
+    roomId: string,
+  ): Promise<DeleteRoomResponse> {
+    const room = await assertRoomOwnership(auth, roomId);
+    if (inferRoomTypeFromTitle(room.title) !== "board_meeting") {
+      throw new AppError(
+        400,
+        "BAD_REQUEST",
+        "Grup tongkrongan tidak dapat dihapus",
+      );
+    }
+
+    const userRooms = await prisma.room.findMany({
+      where: { userId: auth.userId },
+      select: { id: true, title: true },
+    });
+    const boardCount = userRooms.filter(
+      (r) => inferRoomTypeFromTitle(r.title) === "board_meeting",
+    ).length;
+
+    if (boardCount <= 1) {
+      throw new AppError(
+        400,
+        "BAD_REQUEST",
+        "Minimal harus ada 1 ruang Board Meeting. Gunakan Reset untuk membersihkan obrolan.",
+      );
+    }
+
+    stopBoardCycle(room.id);
+    removeBoardRoomRuntime(room.id);
+    await prisma.room.delete({ where: { id: room.id } });
+
+    try {
+      if (redis.status === "wait") {
+        await redis.connect();
+      }
+      await redis.del(
+        `session:places:${room.id}`,
+        `room:turn:${room.id}`,
+        `board:agenda:${room.id}`,
+        `board:meta:${room.id}`,
+      );
+    } catch {
+      // Best-effort Redis cleanup
+    }
+
+    return {
+      deleted: true,
+      room_id: room.id,
+    };
+  }
+
   async function updateBoardAgenda(
     auth: AuthContext,
     roomId: string,
     agenda: string,
   ): Promise<BoardAgendaResponse> {
     const room = await assertRoomOwnership(auth, roomId);
-    const savedAgenda = await setBoardAgenda(room.id, agenda);
+    const savedAgenda = await setBoardAgenda(room.id, agenda, (event) =>
+      broadcastToRoom(room.id, event),
+    );
+    const runtime = getBoardRoomRuntime(room.id);
     return {
       room_id: room.id,
       agenda: savedAgenda,
+      agendas: runtime?.agendas ?? [],
+    };
+  }
+
+  async function updateBoardAgendas(
+    auth: AuthContext,
+    roomId: string,
+    agendas: string[],
+  ): Promise<BoardAgendaResponse> {
+    const room = await assertRoomOwnership(auth, roomId);
+    if (inferRoomTypeFromTitle(room.title) !== "board_meeting") {
+      throw new AppError(
+        400,
+        "BAD_REQUEST",
+        "Agenda hanya tersedia untuk ruang Board Meeting",
+      );
+    }
+    const result = await setBoardAgendas(room.id, agendas, (event) =>
+      broadcastToRoom(room.id, event),
+    );
+    return {
+      room_id: room.id,
+      agenda: result.agenda,
+      agendas: result.agendas,
+    };
+  }
+
+  async function controlBoardRoomTimer(
+    auth: AuthContext,
+    roomId: string,
+    action: BoardTimerAction,
+  ): Promise<BoardTimerControlResponse> {
+    const room = await assertRoomOwnership(auth, roomId);
+    if (inferRoomTypeFromTitle(room.title) !== "board_meeting") {
+      throw new AppError(
+        400,
+        "BAD_REQUEST",
+        "Kontrol timer hanya tersedia untuk ruang Board Meeting",
+      );
+    }
+    const state = await controlBoardTimer(room.id, action, {
+      emit: (event) => broadcastToRoom(room.id, event),
+    });
+    return {
+      room_id: room.id,
+      phase: state.phase,
+      timer_started_at: state.timerStartedAt,
+      timer_elapsed_ms: state.timerElapsedMs,
+      timer_running: state.timerRunning,
+    };
+  }
+
+  async function runBoardRoomVote(
+    auth: AuthContext,
+    roomId: string,
+    topic?: string,
+  ): Promise<BoardVoteResponse> {
+    const room = await assertRoomOwnership(auth, roomId);
+    if (inferRoomTypeFromTitle(room.title) !== "board_meeting") {
+      throw new AppError(
+        400,
+        "BAD_REQUEST",
+        "Voting direksi hanya tersedia untuk ruang Board Meeting",
+      );
+    }
+    const result = await runBoardVote(room.id, topic, {
+      emit: (event) => broadcastToRoom(room.id, event),
+    });
+    return {
+      room_id: room.id,
+      message_id: result.messageId,
+      vote_card: result.voteCard,
+      created_at: result.createdAt,
     };
   }
 
@@ -460,12 +723,34 @@ export function createRoomsService(
         "Minutes generation is only available for Board Meeting rooms",
       );
     }
-    const result = await generateBoardMinutes(room.id);
+    const result = await generateBoardMinutes(room.id, {
+      emit: (event) => broadcastToRoom(room.id, event),
+    });
     return {
       room_id: room.id,
       message_id: result.messageId,
       markdown: result.markdown,
+      agenda: result.agenda,
       created_at: result.createdAt,
+    };
+  }
+
+  async function listRoomMinutes(
+    auth: AuthContext,
+    roomId: string,
+  ): Promise<BoardMinutesListResponse> {
+    const room = await assertRoomOwnership(auth, roomId);
+    if (inferRoomTypeFromTitle(room.title) !== "board_meeting") {
+      throw new AppError(
+        400,
+        "BAD_REQUEST",
+        "Arsip notulen hanya tersedia untuk ruang Board Meeting",
+      );
+    }
+    const items = await listBoardMinutes(room.id);
+    return {
+      room_id: room.id,
+      items,
     };
   }
 
@@ -475,9 +760,16 @@ export function createRoomsService(
     getBootstrap,
     getRoomMessages,
     resetRoom,
+    createBoardRoom,
+    updateRoomTitle,
+    deleteBoardRoom,
     updateBoardAgenda,
+    updateBoardAgendas,
+    controlBoardRoomTimer,
+    runBoardRoomVote,
     stopBoardRoom,
     generateRoomMinutes,
+    listRoomMinutes,
   };
 }
 

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { BoardVoteCardSchema } from "./board.schema.js";
 import { PersonaIdSchema } from "./persona.schema.js";
 
 export const PlaceCardSchema = z.object({
@@ -35,6 +36,7 @@ export const MessageSchema = z.object({
   display_bubbles: z.array(z.string().min(1).max(280)).min(1).max(3),
   canonical_text: z.string().min(1),
   place_card: PlaceCardSchema.nullable(),
+  vote_card: BoardVoteCardSchema.nullable().optional(),
   reactions: z.array(ReactionSchema),
   created_at: z.string().datetime(),
 });

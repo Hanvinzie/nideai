@@ -1,6 +1,6 @@
 "use client";
 
-import { Briefcase, MessageCircle, Settings } from "lucide-react";
+import { Briefcase, MessageCircle, Plus, Settings } from "lucide-react";
 import type { RoomsStateMap, RoomState } from "@/types/chat";
 
 type RoomListSidebarProps = {
@@ -8,6 +8,7 @@ type RoomListSidebarProps = {
   roomOrder: readonly string[];
   activeRoomId: string | null;
   onSelectRoom: (roomId: string) => void;
+  onCreateBoardRoom: () => void;
   onOpenSettings: () => void;
 };
 
@@ -66,6 +67,7 @@ export function RoomListSidebar({
   roomOrder,
   activeRoomId,
   onSelectRoom,
+  onCreateBoardRoom,
   onOpenSettings,
 }: RoomListSidebarProps) {
   return (
@@ -76,20 +78,33 @@ export function RoomListSidebar({
       } h-full shrink-0 flex-col overflow-hidden border-r border-zinc-200 bg-white md:w-80 lg:w-96 dark:border-zinc-800 dark:bg-zinc-950`}
     >
       {/* WA / WA Web top bar */}
-      <div className="flex h-14 shrink-0 items-center justify-between border-b border-zinc-200 px-4 md:h-16 dark:border-zinc-800">
+      <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-zinc-200 px-4 md:h-16 dark:border-zinc-800">
         <h1 className="truncate text-base font-bold tracking-tight text-zinc-900 dark:text-zinc-100">
           Nideai
         </h1>
 
-        <button
-          type="button"
-          onClick={onOpenSettings}
-          aria-label="Pengaturan"
-          title="Pengaturan"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
-        >
-          <Settings className="h-4 w-4" aria-hidden="true" />
-        </button>
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={onCreateBoardRoom}
+            aria-label="Buat rapat baru"
+            title="Buat ruang Board Meeting baru"
+            className="inline-flex h-8 items-center gap-1 rounded-full bg-indigo-600/12 px-2.5 text-xs font-semibold text-indigo-700 transition-colors hover:bg-indigo-600/20 dark:bg-indigo-500/18 dark:text-indigo-300 dark:hover:bg-indigo-500/28"
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Rapat Baru</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            aria-label="Pengaturan"
+            title="Pengaturan"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+          >
+            <Settings className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
       </div>
 
       {/* Room items — always show both groups even when conversations are empty */}
@@ -149,7 +164,7 @@ export function RoomListSidebar({
                   >
                     {/* Room avatar/icon */}
                     <div
-                      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full shadow-xs ${
+                      className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full shadow-xs ${
                         isBoard
                           ? "bg-indigo-600 text-white dark:bg-indigo-500"
                           : "bg-emerald-600 text-white dark:bg-emerald-500"
@@ -159,6 +174,12 @@ export function RoomListSidebar({
                         <Briefcase className="h-5 w-5" aria-hidden="true" />
                       ) : (
                         <MessageCircle className="h-5 w-5" aria-hidden="true" />
+                      )}
+                      {isBoard && room.timerRunning && (
+                        <span
+                          aria-label="Rapat berlangsung"
+                          className="absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full bg-emerald-400 ring-2 ring-white dark:ring-zinc-950"
+                        />
                       )}
                     </div>
 

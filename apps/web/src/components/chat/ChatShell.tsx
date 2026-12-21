@@ -1,14 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ShieldCheck, WifiOff } from "lucide-react";
+import { ShieldCheck, WifiOff, X } from "lucide-react";
 import { useMobileViewport } from "@/hooks/useMobileViewport";
 import { useAuthStore } from "@/stores/auth.store";
 import { useChatStore } from "@/stores/chat.store";
 import { AppSettingsDrawer } from "./AppSettingsDrawer";
+import { BoardControlBar } from "./BoardControlBar";
+import { BoardMinutesModal } from "./BoardMinutesModal";
 import { ChatComposer } from "./ChatComposer";
 import { ChatHeader } from "./ChatHeader";
-import { FloatingMinutesButton } from "./FloatingMinutesButton";
+import { CreateBoardRoomModal } from "./CreateBoardRoomModal";
 import { GroupInfoDrawer } from "./GroupInfoDrawer";
 import { GroupMembersDrawer } from "./GroupMembersDrawer";
 import { MessageList } from "./MessageList";
@@ -46,14 +48,28 @@ export function ChatShell() {
     locationEnabled,
     isSyncingLocation,
     isGeneratingMinutes,
+    isVoting,
+    isManagingRoom,
+    minutesArchive,
+    isLoadingMinutesArchive,
     error: chatError,
     initRooms,
     selectRoom,
     disconnectAllRooms,
     loadMoreMessages,
     sendMessage,
+    createBoardRoom,
+    renameRoom,
+    deleteRoom,
+    resetRoom,
+    updateAgendas,
+    controlBoardTimer,
+    requestBoardVote,
+    stopBoardRoom,
     requestMinutes,
+    loadMinutesArchive,
     setReplyTarget,
+    clearError: clearChatError,
     syncLocation,
     clearLocation,
   } = useChatStore();
@@ -61,6 +77,8 @@ export function ChatShell() {
   const [activeDrawer, setActiveDrawer] = useState<
     "info" | "members" | "settings" | null
   >(null);
+  const [minutesModalOpen, setMinutesModalOpen] = useState(false);
+  const [createRoomModalOpen, setCreateRoomModalOpen] = useState(false);
   const [geoNotice, setGeoNotice] = useState<string | null>(null);
   const [hasConnectedOnce, setHasConnectedOnce] = useState(false);
   const [composerFocusTick, setComposerFocusTick] = useState(0);
@@ -143,6 +161,21 @@ export function ChatShell() {
     : "disconnected";
   const isBoardRoom = activeRoom?.type === "board_meeting";
   const activePersonas = isBoardRoom ? BOARD_PERSONA_VISUALS : tongkronganPersonas;
+  const boardRoomCount = useMemo(
+    () =>
+      roomOrder.filter((id) => rooms[id]?.type === "board_meeting").length,
+    [roomOrder, rooms],
+  );
+  const activeMinutesArchive = activeRoomId
+    ? minutesArchive[activeRoomId] ?? []
+    : [];
+
+  useEffect(() => {
+    if (!activeRoomId || !isBoardRoom) return;
+    if (minutesArchive[activeRoomId] === undefined) {
+      void loadMinutesArchive(activeRoomId);
+    }
+  }, [activeRoomId, isBoardRoom, minutesArchive, loadMinutesArchive]);
 
   useEffect(() => {
     if (connectionStatus === "connected") {
@@ -225,6 +258,11 @@ export function ChatShell() {
     setComposerFocusTick((tick) => tick + 1);
   }, []);
 
+  const handleLoadActiveArchive = useCallback(() => {
+    if (!activeRoomId) return Promise.resolve([]);
+    return loadMinutesArchive(activeRoomId);
+  }, [activeRoomId, loadMinutesArchive]);
+
   const showConnectionBanner =
     Boolean(activeRoomId) &&
     (connectionStatus === "reconnecting" ||
@@ -255,6 +293,7 @@ export function ChatShell() {
         roomOrder={roomOrder}
         activeRoomId={activeRoomId}
         onSelectRoom={(roomId) => selectRoom(roomId)}
+        onCreateBoardRoom={() => setCreateRoomModalOpen(true)}
         onOpenSettings={handleOpenSettings}
       />
 
@@ -282,6 +321,33 @@ export function ChatShell() {
               onOpenMembers={handleOpenMembers}
               onOpenInfo={handleOpenInfo}
             />
+
+            {/* Chairman Control Bar (Board Meeting only) */}
+            {isBoardRoom && (
+              <BoardControlBar
+                agenda={activeRoom.agenda}
+                agendas={activeRoom.agendas ?? []}
+                phase={activeRoom.phase ?? "planning"}
+                timerRunning={Boolean(activeRoom.timerRunning)}
+                isProcessing={activeRoom.isProcessing}
+                isVoting={Boolean(isVoting[activeRoom.roomId])}
+                isGeneratingMinutes={Boolean(
+                  isGeneratingMinutes[activeRoom.roomId],
+                )}
+                minutesCount={activeMinutesArchive.length}
+                onUpdateAgendas={(items) =>
+                  updateAgendas(activeRoom.roomId, items)
+                }
+                onControlTimer={(action) =>
+                  controlBoardTimer(activeRoom.roomId, action)
+                }
+                onStopBoard={() => stopBoardRoom(activeRoom.roomId)}
+                onRequestVote={async (topic) => {
+                  await requestBoardVote(activeRoom.roomId, topic);
+                }}
+                onOpenMinutes={() => setMinutesModalOpen(true)}
+              />
+            )}
 
             {/* Thin WS status banner */}
             {showConnectionBanner && (
@@ -316,21 +382,27 @@ export function ChatShell() {
             {(geoNotice || chatError) && (
               <div
                 role="alert"
-                className="min-w-0 shrink-0 break-words border-b border-red-500/20 bg-red-500/10 px-2.5 py-1.5 text-center text-[11.5px] font-medium text-red-700 md:px-3.5 dark:text-red-300"
+                className="flex min-w-0 shrink-0 items-center justify-between gap-2 break-words border-b border-red-500/20 bg-red-500/10 px-2.5 py-1.5 text-[11.5px] font-medium text-red-700 md:px-3.5 dark:text-red-300"
               >
-                {geoNotice ?? chatError}
+                <span className="min-w-0 flex-1 text-center">
+                  {geoNotice ?? chatError}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGeoNotice(null);
+                    clearChatError();
+                  }}
+                  aria-label="Tutup pesan kesalahan"
+                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full hover:bg-red-500/15"
+                >
+                  <X className="h-3 w-3" />
+                </button>
               </div>
             )}
 
-            {/* Message area + floating Notulen & composer overlays */}
+            {/* Message area + composer overlay */}
             <div className="relative flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden">
-              {isBoardRoom && (
-                <FloatingMinutesButton
-                  isGenerating={Boolean(isGeneratingMinutes[activeRoom.roomId])}
-                  onGenerateMinutes={() => requestMinutes(activeRoom.roomId)}
-                />
-              )}
-
               <MessageList
                 key={activeRoom.roomId}
                 roomType={activeRoom.type}
@@ -347,10 +419,13 @@ export function ChatShell() {
                 composerFocusTick={composerFocusTick}
                 onLoadMore={handleLoadMore}
                 onReply={setReplyTarget}
+                onQuickPrompt={handleSend}
               />
 
               <ChatComposer
+                roomType={activeRoom.type}
                 disabled={!user || !activeRoomId}
+                isProcessing={activeRoom.isProcessing}
                 replyTarget={replyTarget}
                 personaMap={personaMap}
                 mentionCandidates={activePersonas}
@@ -359,6 +434,7 @@ export function ChatShell() {
                 isSyncingLocation={isSyncingLocation}
                 isKeyboardOpen={isKeyboardOpen}
                 onSend={handleSend}
+                onStopBoard={() => void stopBoardRoom(activeRoom.roomId)}
                 onCancelReply={() => setReplyTarget(null)}
                 onToggleLocation={handleToggleLocation}
                 onInputFocus={handleComposerFocus}
@@ -397,7 +473,12 @@ export function ChatShell() {
             roomTitle={activeRoom.name}
             roomType={activeRoom.type}
             personas={activePersonas}
+            canDelete={isBoardRoom && boardRoomCount > 1}
+            isManagingRoom={isManagingRoom}
             onOpenMembers={handleOpenMembers}
+            onRenameRoom={(name) => renameRoom(activeRoom.roomId, name)}
+            onResetRoom={() => resetRoom(activeRoom.roomId)}
+            onDeleteRoom={() => deleteRoom(activeRoom.roomId)}
           />
 
           <GroupMembersDrawer
@@ -407,8 +488,35 @@ export function ChatShell() {
             personas={activePersonas}
             typingSpeakers={activeTyping}
           />
+
+          {isBoardRoom && (
+            <BoardMinutesModal
+              open={minutesModalOpen}
+              roomName={activeRoom.name}
+              archive={activeMinutesArchive}
+              isGenerating={Boolean(isGeneratingMinutes[activeRoom.roomId])}
+              isLoadingArchive={Boolean(
+                isLoadingMinutesArchive[activeRoom.roomId],
+              )}
+              onClose={() => setMinutesModalOpen(false)}
+              onGenerateMinutes={() => requestMinutes(activeRoom.roomId)}
+              onLoadArchive={handleLoadActiveArchive}
+            />
+          )}
         </>
       )}
+
+      <CreateBoardRoomModal
+        open={createRoomModalOpen}
+        isSubmitting={isManagingRoom}
+        onClose={() => setCreateRoomModalOpen(false)}
+        onCreate={async (payload) => {
+          const created = await createBoardRoom(payload);
+          if (created) {
+            setCreateRoomModalOpen(false);
+          }
+        }}
+      />
     </div>
   );
 }

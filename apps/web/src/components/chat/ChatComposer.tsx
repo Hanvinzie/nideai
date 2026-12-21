@@ -9,14 +9,17 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
-import { Loader2, MapPin, MapPinOff, Send, X } from "lucide-react";
+import { Loader2, MapPin, MapPinOff, OctagonX, Send, X } from "lucide-react";
+import type { RoomType } from "@app/shared-contracts";
 import type { ChatMessageItem } from "@/stores/chat.store";
 import { truncateQuote, type PersonaVisual } from "./persona-meta";
 
 const MAX_TEXTAREA_HEIGHT_PX = 120; // ~5 lines
 
 type ChatComposerProps = {
+  roomType?: RoomType;
   disabled: boolean;
+  isProcessing?: boolean;
   replyTarget: ChatMessageItem | null;
   personaMap: ReadonlyMap<string, PersonaVisual>;
   mentionCandidates?: readonly PersonaVisual[];
@@ -25,6 +28,7 @@ type ChatComposerProps = {
   isSyncingLocation: boolean;
   isKeyboardOpen?: boolean;
   onSend: (text: string) => void;
+  onStopBoard?: () => void;
   onCancelReply: () => void;
   onToggleLocation: () => void;
   onInputFocus?: () => void;
@@ -53,7 +57,9 @@ function findActiveMention(
 }
 
 export function ChatComposer({
+  roomType = "tongkrongan",
   disabled,
+  isProcessing = false,
   replyTarget,
   personaMap,
   mentionCandidates = [],
@@ -62,6 +68,7 @@ export function ChatComposer({
   isSyncingLocation,
   isKeyboardOpen = false,
   onSend,
+  onStopBoard,
   onCancelReply,
   onToggleLocation,
   onInputFocus,
@@ -310,42 +317,57 @@ export function ChatComposer({
         onSubmit={handleSubmit}
         className="pointer-events-auto flex w-full min-w-0 items-end gap-1.5 sm:gap-2"
       >
-        {/* Floating translucent location pill */}
-        <button
-          type="button"
-          onClick={onToggleLocation}
-          disabled={isSyncingLocation}
-          aria-pressed={locationEnabled}
-          aria-label={
-            locationEnabled
-              ? "Matikan berbagi lokasi"
-              : "Aktifkan berbagi lokasi"
-          }
-          title={
-            locationEnabled
-              ? "Lokasi aktif — ketuk untuk mematikan"
-              : "Aktifkan lokasi untuk rekomendasi makan sekitar"
-          }
-          className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full border shadow-sm backdrop-blur-md transition-all active:scale-95 disabled:opacity-60 ${
-            locationEnabled
-              ? "border-emerald-500/35 bg-white/88 text-emerald-600 hover:bg-white dark:border-emerald-400/30 dark:bg-zinc-900/82 dark:text-emerald-400 dark:hover:bg-zinc-800/90"
-              : "border-black/10 bg-white/85 text-zinc-600 hover:bg-white hover:text-zinc-900 dark:border-white/10 dark:bg-zinc-900/80 dark:text-zinc-400 dark:hover:bg-zinc-800/90 dark:hover:text-zinc-100"
-          }`}
-        >
-          {isSyncingLocation ? (
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-          ) : locationEnabled ? (
-            <MapPin className="h-4 w-4" aria-hidden="true" />
-          ) : (
-            <MapPinOff className="h-4 w-4" aria-hidden="true" />
-          )}
-          {locationEnabled && !isSyncingLocation && (
-            <span
-              aria-hidden="true"
-              className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-zinc-900"
-            />
-          )}
-        </button>
+        {/* Contextual left pill: Location toggle for Tongkrongan, Veto/Stop for active Board Meeting */}
+        {roomType === "tongkrongan" ? (
+          <button
+            type="button"
+            onClick={onToggleLocation}
+            disabled={isSyncingLocation}
+            aria-pressed={locationEnabled}
+            aria-label={
+              locationEnabled
+                ? "Matikan berbagi lokasi"
+                : "Aktifkan berbagi lokasi"
+            }
+            title={
+              locationEnabled
+                ? "Lokasi aktif — ketuk untuk mematikan"
+                : "Aktifkan lokasi untuk rekomendasi makan sekitar"
+            }
+            className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full border shadow-sm backdrop-blur-md transition-all active:scale-95 disabled:opacity-60 ${
+              locationEnabled
+                ? "border-emerald-500/35 bg-white/88 text-emerald-600 hover:bg-white dark:border-emerald-400/30 dark:bg-zinc-900/82 dark:text-emerald-400 dark:hover:bg-zinc-800/90"
+                : "border-black/10 bg-white/85 text-zinc-600 hover:bg-white hover:text-zinc-900 dark:border-white/10 dark:bg-zinc-900/80 dark:text-zinc-400 dark:hover:bg-zinc-800/90 dark:hover:text-zinc-100"
+            }`}
+          >
+            {isSyncingLocation ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : locationEnabled ? (
+              <MapPin className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <MapPinOff className="h-4 w-4" aria-hidden="true" />
+            )}
+            {locationEnabled && !isSyncingLocation && (
+              <span
+                aria-hidden="true"
+                className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-zinc-900"
+              />
+            )}
+          </button>
+        ) : (
+          isProcessing &&
+          onStopBoard && (
+            <button
+              type="button"
+              onClick={onStopBoard}
+              aria-label="Hentikan diskusi AI (Veto)"
+              title="Veto / Hentikan diskusi AI"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-rose-600 text-white shadow-md transition-all hover:bg-rose-500 active:scale-95"
+            >
+              <OctagonX className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )
+        )}
 
         {/* Floating chat input capsule */}
         <div className="flex min-h-[44px] min-w-0 flex-1 items-end rounded-[24px] border border-zinc-200/90 bg-white/92 px-4 py-2.5 shadow-sm backdrop-blur-md transition-colors focus-within:border-emerald-500/60 dark:border-zinc-700/80 dark:bg-zinc-900/90 dark:focus-within:border-emerald-400/50">
@@ -365,7 +387,11 @@ export function ChatComposer({
             }}
             onKeyDown={handleKeyDown}
             onFocus={onInputFocus}
-            placeholder="Ketik pesan atau @sebut..."
+            placeholder={
+              roomType === "board_meeting"
+                ? "Arahan Chairman atau @sebut direksi..."
+                : "Ketik pesan atau @sebut..."
+            }
             disabled={disabled}
             enterKeyHint="enter"
             className="max-h-[120px] w-full min-w-0 resize-none bg-transparent text-base leading-5 text-zinc-900 placeholder:text-zinc-500 focus:outline-none disabled:opacity-50 lg:text-sm dark:text-zinc-100 dark:placeholder:text-zinc-400"
