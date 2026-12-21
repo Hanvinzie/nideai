@@ -447,4 +447,45 @@ describe("boardOrchestrator @mention direct targeting", () => {
     );
     removeBoardRoomRuntime(roomId);
   });
+
+  it("injects anti-echo diversity prompt for subsequent speakers in the same cycle", async () => {
+    const roomId = "test-board-diversity-1";
+    removeBoardRoomRuntime(roomId);
+    const room = getOrCreateBoardRoom(roomId);
+    room.phase = "in_progress";
+
+    const receivedPrompts: string[] = [];
+    appendBoardMessage(roomId, {
+      id: "d1",
+      roomId,
+      senderId: "chairman",
+      senderName: "Chairman",
+      content: "Rekomendasi keyboard kerja budget 1,5 juta?",
+      timestamp: Date.now(),
+    });
+
+    await runBoardCycle(roomId, {
+      sleepFn: async () => undefined,
+      saveMetaFn: async () => undefined,
+      selectSpeakersFn: (async (_a: string, _h: BoardMessage[], mode: "initial" | "rebuttal") =>
+        mode === "initial" ? ["cto", "cfo"] : []) as unknown as typeof selectRelevantSpeakers,
+      streamClient: {
+        async streamText({ userPrompt, onChunk }) {
+          receivedPrompts.push(userPrompt);
+          const reply =
+            receivedPrompts.length === 1
+              ? "Menurut saya Keychron K2 cukup solid."
+              : "Saya sarankan alternatif NuPhy Air75 atau Logitech MX Mechanical Mini.";
+          onChunk(reply);
+          return reply;
+        },
+      },
+      persistMessage: async () => undefined,
+    });
+
+    assert.equal(receivedPrompts.length, 3);
+    assert.match(receivedPrompts[1] ?? "", /JANGAN diulang/i);
+    assert.match(receivedPrompts[1] ?? "", /Keychron K2/);
+    removeBoardRoomRuntime(roomId);
+  });
 });

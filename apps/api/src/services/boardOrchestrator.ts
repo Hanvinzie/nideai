@@ -456,7 +456,7 @@ export function createGeminiStreamClient(
         contents: userPrompt,
         config: {
           systemInstruction,
-          temperature: 0.65,
+          temperature: 0.78,
           abortSignal: signal,
         },
       });
@@ -909,13 +909,30 @@ async function defaultPersistBoardMessage(msg: BoardMessage): Promise<void> {
   });
 }
 
+function buildAntiEchoSection(priorCycleTurns: readonly BoardMessage[]): string | null {
+  if (priorCycleTurns.length === 0) {
+    return null;
+  }
+  const items = priorCycleTurns
+    .map((m) => `- ${m.senderName}: ${m.content.trim()}`)
+    .join("\n");
+  return [
+    "Pendapat yang sudah disampaikan di putaran ini (JANGAN diulang atau asal disetujui):",
+    items,
+    "Wajib beri nilai tambah berbeda: ajukan merek/opsi alternatif lain yang belum disebut ATAU kritisi kelemahan/risiko opsi di atas dari sudut pandang bidangmu.",
+  ].join("\n");
+}
+
 async function generateSingleAiTurn(
   roomId: string,
   speakerId: BoardAiRoleId,
   internalDirective: string,
   signal: AbortSignal,
   deps: BoardCycleDeps = {},
-  options: { preserveMarkdown?: boolean } = {},
+  options: {
+    preserveMarkdown?: boolean;
+    priorCycleTurns?: readonly BoardMessage[];
+  } = {},
 ): Promise<BoardMessage | null> {
   if (signal.aborted) {
     return null;
@@ -956,6 +973,11 @@ async function generateSingleAiTurn(
       ? `Daftar agenda rapat (${room.agendas.length} poin):\n${formatAgendaList(room.agendas)}`
       : `Topik diskusi saat ini: ${room.agenda.trim() || "(Ikuti pesan terbaru Chairman)"}`;
 
+  const antiEchoSection =
+    !preserveMarkdown && speakerId !== "moderator"
+      ? buildAntiEchoSection(options.priorCycleTurns ?? [])
+      : null;
+
   const userPrompt = [
     agendaContext,
     "",
@@ -966,6 +988,7 @@ async function generateSingleAiTurn(
     "",
     "Riwayat obrolan:",
     formatHistoryForPrompt(room.messages, 14),
+    ...(antiEchoSection ? ["", antiEchoSection] : []),
     "",
     `Arahan untuk ${persona.name}: ${internalDirective} ${styleReminder}`,
   ].join("\n");
@@ -1090,6 +1113,7 @@ export async function runBoardCycle(
 
   let lastSpeakerId: BoardRoleId | undefined;
   let emittedAnyTurn = false;
+  const priorCycleTurns: BoardMessage[] = [];
   const latestChairmanMessage = [...room.messages]
     .reverse()
     .find((m) => m.senderId === "chairman");
@@ -1301,10 +1325,14 @@ export async function runBoardCycle(
         directive,
         signal,
         deps,
+        { priorCycleTurns },
       );
       if (turn) {
         lastSpeakerId = speakerId;
         emittedAnyTurn = true;
+        if (speakerId !== "moderator") {
+          priorCycleTurns.push(turn);
+        }
       }
     }
 
@@ -1350,13 +1378,15 @@ export async function runBoardCycle(
         const turn = await generateSingleAiTurn(
           roomId,
           speakerId,
-          "Tanggapi atau lengkapi pendapat sebelumnya secara singkat dari sudut pandangmu.",
+          "Tanggapi pendapat sebelumnya dengan sudut pandang berbeda: tawarkan opsi/merek alternatif lain yang belum disebut atau kritisi kelemahan opsi sebelumnya dari bidangmu.",
           signal,
           deps,
+          { priorCycleTurns },
         );
         if (turn) {
           lastSpeakerId = speakerId;
           emittedAnyTurn = true;
+          priorCycleTurns.push(turn);
         }
       }
 

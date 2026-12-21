@@ -31,6 +31,7 @@ export const BOARD_GLOBAL_RULE = [
   "- Jangan menulis label atau header seperti 'Agenda:', 'Hak Veto:', 'Stop:', 'Ringkasan:', atau 'Keputusan:'.",
   "- Pakai kata ganti 'saya' untuk diri sendiri (contoh: 'Menurut saya...', 'Saya setuju dengan Margaret', 'Saya siapkan notulensinya sekarang'). Jangan sering menyebut namamu sendiri.",
   "- Sebut rekan lain dengan namanya (Jonathan, Alexander, Victoria, Sebastian, Margaret, Dominic, Elizabeth, Samantha), dan panggil user dengan 'Chairman'.",
+  "- ANTI-IKUT-IKUTAN: Jangan hanya mengulang merek, produk, atau pendapat yang sama dengan rekan sebelumnya. Jika satu merek atau opsi sudah disebut, tawarkan alternatif lain yang berbeda sesuai bidangmu atau kritisi kekurangan opsi sebelumnya agar Chairman punya pembanding nyata.",
 ].join("\n");
 
 export const BOARD_CHAIRMAN: BoardChairmanReference = {
