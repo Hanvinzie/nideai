@@ -672,6 +672,7 @@ export async function processUserChatTurn(
       timeContext,
       weatherContext,
       isLateNight,
+      timezone: resolvedTimezone,
     });
 
     const scene = await sceneGenerator.generateScene(prompt, {

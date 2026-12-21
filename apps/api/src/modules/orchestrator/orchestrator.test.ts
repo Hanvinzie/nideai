@@ -21,7 +21,7 @@ const {
   extractRecentSpeakerCounts,
   rollWaveDynamics,
 } = await import("./topic-scorer.js");
-const { groupConsecutiveMessages } = await import("./prompt-builder.js");
+const { formatRelativeMessageTimestamp, groupConsecutiveMessages } = await import("./prompt-builder.js");
 const {
   MAX_INTER_BUBBLE_PAUSE_MS,
   MAX_TYPING_DELAY_MS,
@@ -703,5 +703,55 @@ describe("orchestrator/prompt-builder context grouping", () => {
     assert.match(prompt.userPrompt, /\[KONTEKS REAL-TIME\]/);
     assert.match(prompt.userPrompt, /02:10 WIB/);
     assert.match(prompt.userPrompt, /Cerah Berawan/);
+  });
+
+  it("includes user correction rule and relative timestamps in conversation history", () => {
+    const now = new Date("2026-12-21T08:00:00Z"); // 15:00 WIB
+    const yesterday = new Date("2026-12-20T14:30:00Z"); // Kemarin 21:30 WIB
+    const todayEarlier = new Date("2026-12-21T06:15:00Z"); // Hari ini 13:15 WIB
+
+    assert.equal(
+      formatRelativeMessageTimestamp(yesterday, now, "Asia/Jakarta"),
+      "Kemarin 21:30",
+    );
+    assert.equal(
+      formatRelativeMessageTimestamp(todayEarlier, now, "Asia/Jakarta"),
+      "Hari ini 13:15",
+    );
+
+    const scoring = scoreCandidates({
+      text: "bukan kemarin, itu 2 hari lalu",
+      randomFn: () => 0.5,
+    });
+    const prompt = buildScenePrompt({
+      userText: "bukan kemarin, itu 2 hari lalu",
+      userDisplayName: "Vin",
+      latestUserMessageId: "00000000-0000-4000-8000-000000000200",
+      replyToMessageId: null,
+      scoring,
+      memorySummary: null,
+      recentMessages: [
+        {
+          id: "00000000-0000-4000-8000-000000000199",
+          sender_type: "user",
+          sender_id: "u1",
+          canonical_text: "tadi malam meeting sampai jam 9",
+          reply_to_message_id: null,
+          created_at: yesterday,
+        },
+      ],
+      timezone: "Asia/Jakarta",
+      now,
+      location: {
+        is_location_topic: false,
+        is_map_confirm: false,
+        user_has_location: false,
+        places_available: false,
+        places: [],
+      },
+    });
+
+    assert.match(prompt.systemInstruction, /TERBUKA TERHADAP KOREKSI/);
+    assert.match(prompt.userPrompt, /Kemarin 21:30/);
   });
 });

@@ -43,6 +43,8 @@ export type BuildScenePromptInput = {
   timeContext?: string | null;
   weatherContext?: string | null;
   isLateNight?: boolean;
+  timezone?: string;
+  now?: Date;
   personas?: readonly PersonaProfile[];
   contextMessageLimit?: number;
   contextMaxCharsPerMsg?: number;
@@ -71,6 +73,7 @@ export function buildCoreRulesPrompt(): string {
     "8. KESADARAN WAKTU & CUACA: Konteks jam dan cuaca (jika ada di blok dinamis `[KONTEKS REAL-TIME]`) hanyalah kesadaran latar belakang. JANGAN menyebut jam atau cuaca di tiap pesan seperti laporan cuaca; singgung secara natural hanya bila relevan (makan, rencana keluar, hujan/panas). Jika cuaca tidak tersedia, dilarang mengarang cuaca.",
     "9. DILARANG NYURUH TIDUR: DILARANG menyuruh user tidur, mengingatkan bahwa sudah malam/larut/dini hari, atau menceramahi soal begadang dan kesehatan tidur, KECUALI user sendiri yang pertama kali membahas soal ngantuk, tidur, atau insomnia.",
     "10. NAMA PANGGILAN NATURAL (3-4 HURUF): Saat memanggil user secara akrab, pilih nama panggilan pendek 3 sampai 4 huruf yang alami, bersih suku katanya, dan enak diucapkan sehari-hari di Indonesia. Dilarang potongan 5 huruf atau lebih yang kaku/kebarat-baratan bila ada panggilan 3-4 huruf yang lebih natural. Contoh: Vincent -> Vin (JANGAN Vince), Nicholas -> Nico (JANGAN Nicho), Jonathan -> Jon atau Jona (JANGAN Jonat), Daniel -> Dan atau Dani (JANGAN Danie), Alexander -> Alex (JANGAN Alexa / Alexand). Jika nama depan user sudah pendek (2-4 huruf), pakai apa adanya tanpa dipotong lagi. Setelah satu panggilan pas terbentuk (atau bila user meminta panggilan tertentu secara eksplisit), semua 5 AI wajib konsisten memakainya tanpa gonta-ganti. Tidak perlu menyebut nama user di tiap pesan—panggil sesekali saat akrab dan pas konteks.",
+    "11. TERBUKA TERHADAP KOREKSI & INGATAN WAKTU: Jika user mengoreksi fakta, nama, informasi, tanggal, jam, atau ucapan AI sebelumnya yang salah, AI WAJIB langsung mengakui salah secara santai (contoh: 'eh iya bener, gw salah inget' atau 'oh iya maaf keliru'), langsung memperbarui pemahaman sesuai koreksi user, dan DILARANG ngeyel mempertahankan klaim yang keliru. Perhatikan penanda waktu di tiap pesan riwayat (mis. 'Hari ini 14:30', 'Kemarin 21:00', '2 hari lalu') agar ingat kronologi obrolan secara akurat.",
   ].join("\n");
 }
 
@@ -262,19 +265,81 @@ export function truncateContextMessageText(
   return `${cut}...`;
 }
 
+export function formatRelativeMessageTimestamp(
+  createdAt: Date,
+  now: Date = new Date(),
+  timezone: string = "Asia/Jakarta",
+): string {
+  if (Number.isNaN(createdAt.getTime())) {
+    return "";
+  }
+
+  let clock = "";
+  let dayKey = "";
+  let nowDayKey = "";
+  try {
+    clock = new Intl.DateTimeFormat("id-ID", {
+      timeZone: timezone,
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    })
+      .format(createdAt)
+      .replace(".", ":");
+
+    const dateParts = (d: Date) => {
+      const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: timezone,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).formatToParts(d);
+      const y = Number(parts.find((p) => p.type === "year")?.value ?? 0);
+      const m = Number(parts.find((p) => p.type === "month")?.value ?? 1);
+      const day = Number(parts.find((p) => p.type === "day")?.value ?? 1);
+      return Date.UTC(y, m - 1, day);
+    };
+
+    const msgDayUtc = dateParts(createdAt);
+    const nowDayUtc = dateParts(now);
+    const diffDays = Math.round((nowDayUtc - msgDayUtc) / 86_400_000);
+
+    if (diffDays === 0) {
+      dayKey = "Hari ini";
+    } else if (diffDays === 1) {
+      dayKey = "Kemarin";
+    } else if (diffDays > 1 && diffDays <= 7) {
+      dayKey = `${diffDays} hari lalu`;
+    } else {
+      dayKey = new Intl.DateTimeFormat("id-ID", {
+        timeZone: timezone,
+        day: "numeric",
+        month: "short",
+      }).format(createdAt);
+    }
+    nowDayKey = clock;
+  } catch {
+    return createdAt.toISOString().slice(0, 16).replace("T", " ");
+  }
+
+  return `${dayKey} ${nowDayKey}`.trim();
+}
+
 function formatHistorySection(
   messages: readonly PromptHistoryMessage[],
   userDisplayName: string,
   personas: readonly PersonaProfile[],
   messageLimit: number,
   maxCharsPerMsg: number,
+  now: Date,
+  timezone?: string,
 ): string {
   if (messages.length === 0) {
     return "=== RIWAYAT TERAKHIR ===\n(Belum ada pesan sebelumnya)";
   }
   const safeLimit = Math.max(1, messageLimit);
   const sliced = messages.slice(-safeLimit);
-  const fullTailStartIdx = Math.max(0, sliced.length - 2);
+  const fullTailStartIdx = Math.max(0, sliced.length - 4);
 
   const nameById = new Map(personas.map((p) => [p.id as string, p.display_name]));
   const lines = [`=== ${sliced.length} PESAN TERAKHIR ===`];
@@ -293,8 +358,16 @@ function formatHistorySection(
       idx < fullTailStartIdx
         ? truncateContextMessageText(msg.canonical_text, maxCharsPerMsg)
         : msg.canonical_text;
+    const timeLabel = formatRelativeMessageTimestamp(
+      msg.created_at,
+      now,
+      timezone ?? "Asia/Jakarta",
+    );
+    const metaTag = timeLabel
+      ? `[msg:${msg.id.slice(0, 8)} | ${timeLabel}]`
+      : `[msg:${msg.id.slice(0, 8)}]`;
     lines.push(
-      `[msg:${msg.id.slice(0, 8)}] ${senderLabel}${replySuffix}: ${displayText}${placeSuffix}`,
+      `${metaTag} ${senderLabel}${replySuffix}: ${displayText}${placeSuffix}`,
     );
   });
   return lines.join("\n");
@@ -435,6 +508,8 @@ export function buildScenePrompt(
       personas,
       contextLimit,
       maxCharsPerMsg,
+      input.now ?? new Date(),
+      input.timezone,
     ),
     ...(antiRepeatCue ? ["", antiRepeatCue] : []),
     "",

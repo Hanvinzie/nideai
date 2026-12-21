@@ -8,7 +8,7 @@ import { redis } from "../../lib/redis.js";
 import { maybeRunMaintenanceAsync } from "../maintenance/cleanup.service.js";
 
 export const MEMORY_COMPACT_BATCH_SIZE = 15;
-export const MEMORY_SUMMARY_MAX_WORDS = 180;
+export const MEMORY_SUMMARY_MAX_WORDS = 320;
 const COMPACT_LOCK_TTL_SEC = 60;
 
 const CompactionOutputSchema = z.object({
@@ -32,6 +32,10 @@ const COMPACTION_SCHEMA: Schema = {
           items: { type: Type.STRING },
         },
         personal_notes: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
+        },
+        timeline_events: {
           type: Type.ARRAY,
           items: { type: Type.STRING },
         },
@@ -112,6 +116,7 @@ export async function compactRoomMemoryIfNeeded(roomId: string): Promise<boolean
         senderType: true,
         senderId: true,
         canonicalText: true,
+        createdAt: true,
       },
     });
 
@@ -126,13 +131,15 @@ export async function compactRoomMemoryIfNeeded(roomId: string): Promise<boolean
           m.senderType === "user"
             ? "User"
             : nameMap.get(m.senderId) ?? m.senderId;
-        return `${speaker}: ${m.canonicalText}`;
+        const isoTime = m.createdAt.toISOString().slice(0, 16).replace("T", " ");
+        return `[${isoTime} UTC] ${speaker}: ${m.canonicalText}`;
       })
       .join("\n");
 
     const prompt = [
-      "Ringkas percakapan grup ini menjadi rolling summary Bahasa Indonesia yang padat (MAKSIMAL 180 kata).",
-      "Sertakan pula fakta penting tentang user (preferensi makanan, pekerjaan/topik yang dikhawatirkan, catatan personal).",
+      `Ringkas percakapan grup ini menjadi rolling summary Bahasa Indonesia yang padat (MAKSIMAL ${MEMORY_SUMMARY_MAX_WORDS} kata).`,
+      "Sertakan pula fakta penting tentang user (preferensi makanan, pekerjaan/topik yang dikhawatirkan, catatan personal, serta `timeline_events` yang memuat kejadian/jadwal/rencana beserta tanggal atau waktunya).",
+      "PENTING soal koreksi: jika user mengoreksi fakta/pernyataan lama yang salah, WAJIB ganti/hapus fakta lama dengan koreksi terbaru dari user agar AI tidak mengulang kesalahan yang sama.",
       "Catatan nama panggilan: catat panggilan user hanya jika berupa panggilan 3-4 huruf yang natural (contoh: Vincent -> Vin, bukan Vince) atau memang diminta langsung oleh user; jangan mengunci potongan janggal 5 huruf dari pesan lama.",
       "",
       "Ringkasan sebelumnya:",
