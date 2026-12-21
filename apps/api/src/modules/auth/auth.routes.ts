@@ -33,7 +33,7 @@ function getCookieBaseOptions() {
       secure: env.APP_ENV !== "development",
     };
   }
-  if (env.APP_ENV === "production") {
+  if (env.APP_ENV !== "development") {
     return {
       httpOnly: true,
       path: "/v1/auth",

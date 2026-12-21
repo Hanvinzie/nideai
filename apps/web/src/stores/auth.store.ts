@@ -20,7 +20,9 @@ import {
 } from "@/lib/api-client";
 
 const SESSION_STORAGE_KEY = "nideai_session_v1";
-const SESSION_TTL_MS = 3 * 24 * 60 * 60 * 1000; // 3 days
+const DEFAULT_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // fallback 30 days
+
+let inflightBootstrap: Promise<BootstrapResponse | null> | null = null;
 
 type PersistedDeviceSession = {
   user: UserPublic;
@@ -84,8 +86,8 @@ function writePersistedSession(
   }
   const now = Date.now();
   const refreshTtlMs = tokens.refresh_expires_in
-    ? Math.min(tokens.refresh_expires_in * 1000, SESSION_TTL_MS)
-    : SESSION_TTL_MS;
+    ? tokens.refresh_expires_in * 1000
+    : DEFAULT_SESSION_TTL_MS;
 
   const session: PersistedDeviceSession = {
     user: tokens.user,
@@ -182,67 +184,77 @@ export const useAuthStore = create<AuthState>((set, get) => {
     error: null,
 
     bootstrap: async () => {
-      set({ isBootstrapping: true, error: null });
-      try {
-        // Hydrate active 3-day browser/device session before hitting /v1/bootstrap
-        const stored = readPersistedSession();
-        if (stored && !get().accessToken) {
-          const isAccessStillValid = stored.accessExpiresAt > Date.now() + 30_000;
-          set({
-            user: stored.user,
-            accessToken: isAccessStillValid ? stored.accessToken : null,
-            refreshToken: stored.refreshToken,
-            defaultRoomId: stored.defaultRoomId,
-          });
-        }
+      if (inflightBootstrap) {
+        return inflightBootstrap;
+      }
 
-        let data = await apiRequest<BootstrapResponse>("/v1/bootstrap", {
-          method: "GET",
-        });
-
-        if (!data.user && data.auth_mode !== "dev_bypass") {
-          const storedRefresh = get().refreshToken ?? stored?.refreshToken ?? null;
-          try {
-            const refreshed = await apiPost<AuthTokensResponse>(
-              "/v1/auth/refresh",
-              storedRefresh ? { refresh_token: storedRefresh } : {},
-              { skipAuthRefresh: true },
-            );
-            applyAuthTokens(refreshed);
-            data = await apiRequest<BootstrapResponse>("/v1/bootstrap", {
-              method: "GET",
-            });
-          } catch {
-            // No valid refresh session left — clear stale local session
-            clearPersistedSession();
+      inflightBootstrap = (async () => {
+        set({ isBootstrapping: true, error: null });
+        try {
+          // Hydrate persisted browser/device session before hitting /v1/bootstrap
+          const stored = readPersistedSession();
+          if (stored && !get().accessToken) {
+            const isAccessStillValid = stored.accessExpiresAt > Date.now() + 30_000;
             set({
-              user: null,
-              accessToken: null,
-              refreshToken: null,
+              user: stored.user,
+              accessToken: isAccessStillValid ? stored.accessToken : null,
+              refreshToken: stored.refreshToken,
+              defaultRoomId: stored.defaultRoomId,
             });
           }
+
+          let data = await apiRequest<BootstrapResponse>("/v1/bootstrap", {
+            method: "GET",
+          });
+
+          if (!data.user && data.auth_mode !== "dev_bypass") {
+            const storedRefresh = get().refreshToken ?? stored?.refreshToken ?? null;
+            try {
+              const refreshed = await apiPost<AuthTokensResponse>(
+                "/v1/auth/refresh",
+                storedRefresh ? { refresh_token: storedRefresh } : {},
+                { skipAuthRefresh: true },
+              );
+              applyAuthTokens(refreshed);
+              data = await apiRequest<BootstrapResponse>("/v1/bootstrap", {
+                method: "GET",
+              });
+            } catch {
+              // No valid refresh session left — clear stale local session
+              clearPersistedSession();
+              set({
+                user: null,
+                accessToken: null,
+                refreshToken: null,
+              });
+            }
+          }
+
+          set((state) => ({
+            authMode: data.auth_mode,
+            features: data.features,
+            user: data.user ?? (data.auth_mode === "dev_bypass" ? state.user : null),
+            defaultRoomId: data.default_room_id ?? state.defaultRoomId,
+            rooms: data.rooms ?? state.rooms,
+            personas: data.personas,
+            bootstrapped: true,
+            isBootstrapping: false,
+          }));
+
+          return data;
+        } catch (error) {
+          set({
+            isBootstrapping: false,
+            bootstrapped: false,
+            error: getErrorMessage(error, "Gagal terhubung ke server."),
+          });
+          return null;
+        } finally {
+          inflightBootstrap = null;
         }
+      })();
 
-        set((state) => ({
-          authMode: data.auth_mode,
-          features: data.features,
-          user: data.user ?? (data.auth_mode === "dev_bypass" ? state.user : null),
-          defaultRoomId: data.default_room_id ?? state.defaultRoomId,
-          rooms: data.rooms ?? state.rooms,
-          personas: data.personas,
-          bootstrapped: true,
-          isBootstrapping: false,
-        }));
-
-        return data;
-      } catch (error) {
-        set({
-          isBootstrapping: false,
-          bootstrapped: false,
-          error: getErrorMessage(error, "Gagal terhubung ke server."),
-        });
-        return null;
-      }
+      return inflightBootstrap;
     },
 
     login: async (payload) => {
