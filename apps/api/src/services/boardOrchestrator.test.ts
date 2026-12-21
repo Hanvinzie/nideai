@@ -7,6 +7,7 @@ import {
   appendBoardMessage,
   detectMeetingStartCommand,
   detectModeratorTimerCommand,
+  extractBoardMentions,
   formatDurationIndonesian,
   getOrCreateBoardRoom,
   isChairmanConcludingMessage,
@@ -395,6 +396,55 @@ describe("boardOrchestrator meeting timer chat controls", () => {
     });
     await runBoardCycle(roomId, deps);
     assert.equal(room.timerElapsedMs, 0);
+    removeBoardRoomRuntime(roomId);
+  });
+});
+
+describe("boardOrchestrator @mention direct targeting", () => {
+  it("extracts @name and @role mentions and routes directly to mentioned speakers", async () => {
+    assert.deepEqual(
+      extractBoardMentions("@Margaret @cto tolong bandingkan opsi ini"),
+      ["cfo", "cto"],
+    );
+    assert.deepEqual(
+      extractBoardMentions("@jonathan tolong rangkum sebentar"),
+      ["moderator"],
+    );
+
+    const roomId = "test-board-mention-1";
+    removeBoardRoomRuntime(roomId);
+    const room = getOrCreateBoardRoom(roomId);
+    room.phase = "in_progress";
+
+    const persisted: BoardMessage[] = [];
+    appendBoardMessage(roomId, {
+      id: "m1",
+      roomId,
+      senderId: "chairman",
+      senderName: "Chairman",
+      content: "@Margaret gimana hitungannya?",
+      timestamp: Date.now(),
+    });
+
+    await runBoardCycle(roomId, {
+      sleepFn: async () => undefined,
+      saveMetaFn: async () => undefined,
+      selectSpeakersFn: (async () => []) as unknown as typeof selectRelevantSpeakers,
+      streamClient: {
+        async streamText({ onChunk }) {
+          onChunk("Menurut saya biayanya masih aman, Chairman.");
+          return "Menurut saya biayanya masih aman, Chairman.";
+        },
+      },
+      persistMessage: async (msg) => {
+        persisted.push(msg);
+      },
+    });
+
+    assert.deepEqual(
+      persisted.map((m) => m.senderId),
+      ["cfo", "moderator"],
+    );
     removeBoardRoomRuntime(roomId);
   });
 });

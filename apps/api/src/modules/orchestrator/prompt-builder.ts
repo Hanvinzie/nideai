@@ -220,6 +220,14 @@ function formatScoringSection(scoring: TopicScoringResult): string {
       `- ${c.persona_id} (${c.persona.display_name}): score=${c.score.toFixed(2)} (affinity=${c.affinity.toFixed(2)})${tagStr}`,
     );
   }
+  const directlyMentioned = scoring.candidates
+    .filter((c) => c.mentioned)
+    .map((c) => `${c.persona.display_name} (${c.persona_id})`);
+  if (directlyMentioned.length > 0) {
+    lines.push(
+      `PANGGILAN LANGSUNG (@mention): User memanggil ${directlyMentioned.join(", ")}. Anggota yang dipanggil WAJIB menjawab langsung (SPEAK) dan menanggapi panggilan tersebut secara natural.`,
+    );
+  }
   lines.push(
     "Panduan: Prioritaskan kandidat skor teratas sesuai `target_speak_count`. Jika ada yang MENTIONED/REPLIED_TO, dia wajib merespons (`SPEAK`). Kandidat bertanda COOLDOWN sebaiknya bergantian memberi ruang ke teman lain kecuali di-mention/di-reply.",
   );

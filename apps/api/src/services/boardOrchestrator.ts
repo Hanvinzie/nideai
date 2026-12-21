@@ -721,6 +721,48 @@ export function detectModeratorTimerCommand(
   return null;
 }
 
+const BOARD_MENTION_ALIASES: ReadonlyArray<{
+  roleId: BoardAiRoleId;
+  aliases: readonly string[];
+}> = [
+  { roleId: "moderator", aliases: ["jonathan", "moderator"] },
+  { roleId: "ceo", aliases: ["alexander", "alex", "ceo"] },
+  { roleId: "cmo", aliases: ["victoria", "cmo"] },
+  { roleId: "cto", aliases: ["sebastian", "cto"] },
+  { roleId: "cfo", aliases: ["margaret", "cfo"] },
+  { roleId: "ciso", aliases: ["dominic", "ciso"] },
+  { roleId: "coo", aliases: ["elizabeth", "coo"] },
+  { roleId: "secretary", aliases: ["samantha", "secretary", "sekretaris"] },
+];
+
+export function extractBoardMentions(text: string): BoardAiRoleId[] {
+  const matches: Array<{ index: number; roleId: BoardAiRoleId }> = [];
+  const regex = /(?:^|[^\p{L}\p{N}_])@([a-zA-Z0-9_-]+)/gu;
+  let match: RegExpExecArray | null;
+
+  while ((match = regex.exec(text)) !== null) {
+    const token = (match[1] ?? "").toLowerCase();
+    for (const entry of BOARD_MENTION_ALIASES) {
+      if (entry.aliases.includes(token)) {
+        matches.push({ index: match.index, roleId: entry.roleId });
+        break;
+      }
+    }
+  }
+
+  matches.sort((a, b) => a.index - b.index);
+  const unique: BoardAiRoleId[] = [];
+  for (const item of matches) {
+    if (!unique.includes(item.roleId)) {
+      unique.push(item.roleId);
+    }
+    if (unique.length >= 3) {
+      break;
+    }
+  }
+  return unique;
+}
+
 export function detectMeetingStartCommand(text: string): boolean {
   const cleaned = text.trim();
   if (!cleaned) return false;
@@ -1217,24 +1259,31 @@ export async function runBoardCycle(
       }
     }
 
-    // TAHAP 1 — Pendapat Awal (1–2 AI)
-    const initialSpeakers = await selectSpeakers(
-      room.agenda,
-      room.messages,
-      "initial",
-      undefined,
-      {
-        client: deps.selectorClient,
-        model: deps.model,
-        signal,
-      },
-    );
+    // TAHAP 1 — Pendapat Awal (Prioritaskan @mention jika Chairman memanggil anggota tertentu)
+    const mentionedSpeakers = extractBoardMentions(latestChairmanText);
+    const initialSpeakers =
+      mentionedSpeakers.length > 0
+        ? mentionedSpeakers
+        : await selectSpeakers(
+            room.agenda,
+            room.messages,
+            "initial",
+            undefined,
+            {
+              client: deps.selectorClient,
+              model: deps.model,
+              signal,
+            },
+          );
+
+    const onlyModeratorMentioned =
+      mentionedSpeakers.length === 1 && mentionedSpeakers[0] === "moderator";
 
     for (const speakerId of initialSpeakers) {
       if (signal.aborted) {
         break;
       }
-      if (speakerId === "moderator") {
+      if (speakerId === "moderator" && !mentionedSpeakers.includes("moderator")) {
         continue;
       }
       if (emittedAnyTurn) {
@@ -1243,10 +1292,13 @@ export async function runBoardCycle(
           break;
         }
       }
+      const directive = mentionedSpeakers.includes(speakerId)
+        ? "Chairman memanggilmu secara langsung dengan @mention. Jawab langsung pertanyaan atau arahan Chairman secara singkat dan jelas sesuai bidangmu."
+        : "Sampaikan pendapat awalmu secara singkat dan langsung ke inti.";
       const turn = await generateSingleAiTurn(
         roomId,
         speakerId,
-        "Sampaikan pendapat awalmu secara singkat dan langsung ke inti.",
+        directive,
         signal,
         deps,
       );
@@ -1254,6 +1306,10 @@ export async function runBoardCycle(
         lastSpeakerId = speakerId;
         emittedAnyTurn = true;
       }
+    }
+
+    if (onlyModeratorMentioned) {
+      return;
     }
 
     // TAHAP 2 — Timpalan Otomatis (Maksimal 2 Putaran)

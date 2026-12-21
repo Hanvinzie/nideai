@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
@@ -18,6 +19,7 @@ type ChatComposerProps = {
   disabled: boolean;
   replyTarget: ChatMessageItem | null;
   personaMap: ReadonlyMap<string, PersonaVisual>;
+  mentionCandidates?: readonly PersonaVisual[];
   currentUserName: string;
   locationEnabled: boolean;
   isSyncingLocation: boolean;
@@ -28,10 +30,33 @@ type ChatComposerProps = {
   onInputFocus?: () => void;
 };
 
+function getMentionHandle(persona: PersonaVisual): string {
+  const firstWord = persona.displayName.split(/\s+/)[0] ?? persona.displayName;
+  return firstWord.replace(/[^a-zA-Z0-9_-]/g, "") || persona.id;
+}
+
+function findActiveMention(
+  text: string,
+  cursorPos: number,
+): { start: number; query: string } | null {
+  const beforeCursor = text.slice(0, cursorPos);
+  const match = beforeCursor.match(/(?:^|\s)@([a-zA-Z0-9_-]*)$/);
+  if (!match) {
+    return null;
+  }
+  const query = match[1] ?? "";
+  const atIndex = beforeCursor.lastIndexOf("@");
+  if (atIndex === -1) {
+    return null;
+  }
+  return { start: atIndex, query };
+}
+
 export function ChatComposer({
   disabled,
   replyTarget,
   personaMap,
+  mentionCandidates = [],
   currentUserName,
   locationEnabled,
   isSyncingLocation,
@@ -42,6 +67,8 @@ export function ChatComposer({
   onInputFocus,
 }: ChatComposerProps) {
   const [draft, setDraft] = useState("");
+  const [cursorPos, setCursorPos] = useState(0);
+  const [mentionIndex, setMentionIndex] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const isCoarsePointerRef = useRef(false);
 
@@ -68,11 +95,59 @@ export function ChatComposer({
     }
   }, [replyTarget]);
 
+  const activeMention = useMemo(
+    () => findActiveMention(draft, cursorPos),
+    [draft, cursorPos],
+  );
+
+  const filteredMentions = useMemo(() => {
+    if (!activeMention || mentionCandidates.length === 0) {
+      return [];
+    }
+    const q = activeMention.query.toLowerCase();
+    return mentionCandidates.filter((p) => {
+      if (!q) return true;
+      return (
+        p.displayName.toLowerCase().includes(q) ||
+        p.id.toLowerCase().includes(q) ||
+        p.roleLabel.toLowerCase().includes(q)
+      );
+    });
+  }, [activeMention, mentionCandidates]);
+
+  useEffect(() => {
+    setMentionIndex(0);
+  }, [activeMention?.query]);
+
+  const insertMention = useCallback(
+    (persona: PersonaVisual) => {
+      if (!activeMention) return;
+      const handle = getMentionHandle(persona);
+      const before = draft.slice(0, activeMention.start);
+      const after = draft.slice(cursorPos);
+      const inserted = `@${handle} `;
+      const nextDraft = `${before}${inserted}${after}`;
+      const nextCursor = before.length + inserted.length;
+
+      setDraft(nextDraft);
+      setCursorPos(nextCursor);
+      requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (el) {
+          el.focus();
+          el.setSelectionRange(nextCursor, nextCursor);
+        }
+      });
+    },
+    [activeMention, draft, cursorPos],
+  );
+
   const submitMessage = useCallback(() => {
     const trimmed = draft.trim();
     if (!trimmed || disabled) return;
     onSend(trimmed);
     setDraft("");
+    setCursorPos(0);
     requestAnimationFrame(() => {
       const el = textareaRef.current;
       if (el) {
@@ -88,9 +163,42 @@ export function ChatComposer({
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (filteredMentions.length > 0 && activeMention) {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        setMentionIndex((idx) => (idx + 1) % filteredMentions.length);
+        return;
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        setMentionIndex(
+          (idx) =>
+            (idx - 1 + filteredMentions.length) % filteredMentions.length,
+        );
+        return;
+      }
+      if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey)) {
+        event.preventDefault();
+        const chosen = filteredMentions[mentionIndex] ?? filteredMentions[0];
+        if (chosen) {
+          insertMention(chosen);
+        }
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setCursorPos(0);
+        return;
+      }
+    }
+
     if (event.key !== "Enter") return;
     // On mobile / coarse pointer, Enter inserts a newline; send via button.
-    if (isCoarsePointerRef.current || event.shiftKey || event.nativeEvent.isComposing) {
+    if (
+      isCoarsePointerRef.current ||
+      event.shiftKey ||
+      event.nativeEvent.isComposing
+    ) {
       return;
     }
     event.preventDefault();
@@ -120,6 +228,52 @@ export function ChatComposer({
           : "pb-[max(0.65rem,env(safe-area-inset-bottom))]"
       }`}
     >
+      {/* Floating @mention autocomplete popover */}
+      {filteredMentions.length > 0 && activeMention && (
+        <div
+          role="listbox"
+          aria-label="Sebut anggota"
+          className="pointer-events-auto animate-quote-bar-in mb-2 max-h-56 w-full max-w-xs overflow-y-auto rounded-2xl border border-zinc-200 bg-white/95 p-1.5 shadow-lg backdrop-blur-md dark:border-zinc-700 dark:bg-zinc-900/95"
+        >
+          {filteredMentions.map((persona, idx) => {
+            const isHighlighted = idx === mentionIndex;
+            const handle = getMentionHandle(persona);
+            return (
+              <button
+                key={persona.id}
+                type="button"
+                role="option"
+                aria-selected={isHighlighted}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  insertMention(persona);
+                }}
+                className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors ${
+                  isHighlighted
+                    ? "bg-emerald-500/12 text-zinc-900 dark:bg-emerald-500/18 dark:text-zinc-50"
+                    : "text-zinc-700 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800/80"
+                }`}
+              >
+                <span
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-zinc-950"
+                  style={{ backgroundColor: persona.accentColor }}
+                >
+                  {persona.initial}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-semibold leading-tight">
+                    {persona.displayName}
+                  </p>
+                  <p className="truncate text-[10.5px] text-zinc-500 dark:text-zinc-400">
+                    @{handle}
+                  </p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* Floating frosted reply preview pill */}
       {replyTarget && (
         <div className="pointer-events-auto animate-quote-bar-in mb-2 flex w-full min-w-0 items-center justify-between gap-2 overflow-hidden rounded-2xl border border-black/10 bg-white/85 px-3 py-2 shadow-sm backdrop-blur-md dark:border-white/10 dark:bg-zinc-900/80">
@@ -199,10 +353,19 @@ export function ChatComposer({
             ref={textareaRef}
             rows={1}
             value={draft}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              setCursorPos(e.target.selectionStart ?? e.target.value.length);
+            }}
+            onClick={(e) => {
+              setCursorPos(e.currentTarget.selectionStart ?? draft.length);
+            }}
+            onKeyUp={(e) => {
+              setCursorPos(e.currentTarget.selectionStart ?? draft.length);
+            }}
             onKeyDown={handleKeyDown}
             onFocus={onInputFocus}
-            placeholder="Ketik pesan..."
+            placeholder="Ketik pesan atau @sebut..."
             disabled={disabled}
             enterKeyHint="enter"
             className="max-h-[120px] w-full min-w-0 resize-none bg-transparent text-base leading-5 text-zinc-900 placeholder:text-zinc-500 focus:outline-none disabled:opacity-50 lg:text-sm dark:text-zinc-100 dark:placeholder:text-zinc-400"

@@ -353,6 +353,7 @@ export function ChatShell() {
                 disabled={!user || !activeRoomId}
                 replyTarget={replyTarget}
                 personaMap={personaMap}
+                mentionCandidates={activePersonas}
                 currentUserName={currentUserName}
                 locationEnabled={locationEnabled}
                 isSyncingLocation={isSyncingLocation}
