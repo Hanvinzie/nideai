@@ -3,6 +3,7 @@ import { GoogleGenAI, Type, type Schema } from "@google/genai";
 import { Prisma } from "@prisma/client";
 import type {
   BoardAiRoleId,
+  BoardMeetingPhase,
   BoardRoleId,
   BoardSelectableRoleId,
   WsServerEvent,
@@ -32,6 +33,11 @@ export interface BoardMessage {
 export interface BoardRoomRuntime {
   roomId: string;
   agenda: string;
+  agendas: string[];
+  phase: BoardMeetingPhase;
+  timerStartedAt: number | null;
+  timerElapsedMs: number;
+  timerRunning: boolean;
   messages: BoardMessage[];
   isProcessing: boolean;
   currentRebuttalRound: number;
@@ -40,6 +46,24 @@ export interface BoardRoomRuntime {
   abortController: AbortController | null;
   activeWaveId: string | null;
   emit: (event: WsServerEvent) => void;
+}
+
+export interface BoardPersistedMeta {
+  agenda: string;
+  agendas: string[];
+  phase: BoardMeetingPhase;
+  timerStartedAt: number | null;
+  timerElapsedMs: number;
+  timerRunning: boolean;
+}
+
+export interface BoardAgendaPlannerClient {
+  planAgendas(params: {
+    systemInstruction: string;
+    userPrompt: string;
+    model: string;
+    signal?: AbortSignal;
+  }): Promise<string>;
 }
 
 export interface BoardLlmSelectorClient {
@@ -67,6 +91,7 @@ export const BOARD_INITIAL_READ_DELAY_MS = 1200;
 export const BOARD_INTER_SPEAKER_DELAY_MS = 2800;
 export const BOARD_PRE_MODERATOR_DELAY_MS = 2400;
 const BOARD_AGENDA_REDIS_PREFIX = "board:agenda:";
+const BOARD_META_REDIS_PREFIX = "board:meta:";
 const VALID_SELECTABLE_SET = new Set<string>(BOARD_SELECTABLE_ROLE_IDS);
 
 function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -142,6 +167,10 @@ function getAgendaRedisKey(roomId: string): string {
   return `${BOARD_AGENDA_REDIS_PREFIX}${roomId}`;
 }
 
+function getMetaRedisKey(roomId: string): string {
+  return `${BOARD_META_REDIS_PREFIX}${roomId}`;
+}
+
 export function getOrCreateBoardRoom(
   roomId: string,
   emit?: (event: WsServerEvent) => void,
@@ -151,6 +180,11 @@ export function getOrCreateBoardRoom(
     room = {
       roomId,
       agenda: "",
+      agendas: [],
+      phase: "planning",
+      timerStartedAt: null,
+      timerElapsedMs: 0,
+      timerRunning: false,
       messages: [],
       isProcessing: false,
       currentRebuttalRound: 0,
@@ -189,8 +223,80 @@ export function emitBoardState(room: BoardRoomRuntime): void {
       max_rebuttal_rounds: room.maxRebuttalRounds,
       active_speakers: [...room.activeSpeakers],
       agenda: room.agenda,
+      agendas: [...room.agendas],
+      phase: room.phase,
+      timer_started_at: room.timerStartedAt,
+      timer_elapsed_ms: room.timerElapsedMs,
+      timer_running: room.timerRunning,
     },
   });
+}
+
+export async function saveBoardMeta(room: BoardRoomRuntime): Promise<void> {
+  const payload: BoardPersistedMeta = {
+    agenda: room.agenda,
+    agendas: [...room.agendas],
+    phase: room.phase,
+    timerStartedAt: room.timerStartedAt,
+    timerElapsedMs: room.timerElapsedMs,
+    timerRunning: room.timerRunning,
+  };
+  try {
+    if (redis.status === "wait") {
+      await redis.connect();
+    }
+    await redis.set(getMetaRedisKey(room.roomId), JSON.stringify(payload));
+  } catch {
+    // Keep in-memory state if Redis is unavailable
+  }
+}
+
+export async function loadBoardMeta(
+  roomId: string,
+): Promise<BoardPersistedMeta | null> {
+  const cached = boardRooms.get(roomId);
+  if (cached && (cached.agendas.length > 0 || cached.phase !== "planning" || cached.timerElapsedMs > 0)) {
+    return {
+      agenda: cached.agenda,
+      agendas: [...cached.agendas],
+      phase: cached.phase,
+      timerStartedAt: cached.timerStartedAt,
+      timerElapsedMs: cached.timerElapsedMs,
+      timerRunning: cached.timerRunning,
+    };
+  }
+  try {
+    if (redis.status === "wait") {
+      await redis.connect();
+    }
+    const raw = await redis.get(getMetaRedisKey(roomId));
+    if (!raw) {
+      return null;
+    }
+    const parsed = JSON.parse(raw) as Partial<BoardPersistedMeta>;
+    return {
+      agenda: typeof parsed.agenda === "string" ? parsed.agenda : "",
+      agendas: Array.isArray(parsed.agendas)
+        ? parsed.agendas.filter((item): item is string => typeof item === "string")
+        : [],
+      phase:
+        parsed.phase === "planning" ||
+        parsed.phase === "in_progress" ||
+        parsed.phase === "paused" ||
+        parsed.phase === "ended"
+          ? parsed.phase
+          : "planning",
+      timerStartedAt:
+        typeof parsed.timerStartedAt === "number" ? parsed.timerStartedAt : null,
+      timerElapsedMs:
+        typeof parsed.timerElapsedMs === "number" && parsed.timerElapsedMs >= 0
+          ? parsed.timerElapsedMs
+          : 0,
+      timerRunning: Boolean(parsed.timerRunning),
+    };
+  } catch {
+    return null;
+  }
 }
 
 export async function loadBoardAgenda(roomId: string): Promise<string> {
@@ -236,7 +342,7 @@ export async function hydrateBoardRoomFromDb(
 ): Promise<BoardRoomRuntime> {
   const room = getOrCreateBoardRoom(roomId, emit);
   if (room.messages.length === 0) {
-    const [recentRows, savedAgenda] = await Promise.all([
+    const [recentRows, savedAgenda, savedMeta] = await Promise.all([
       prisma.message.findMany({
         where: { roomId },
         orderBy: { createdAt: "desc" },
@@ -251,6 +357,7 @@ export async function hydrateBoardRoomFromDb(
         },
       }),
       loadBoardAgenda(roomId),
+      loadBoardMeta(roomId),
     ]);
 
     room.messages = recentRows.reverse().map((row) => ({
@@ -265,6 +372,16 @@ export async function hydrateBoardRoomFromDb(
       timestamp: row.createdAt.getTime(),
       isStreaming: false,
     }));
+    if (savedMeta) {
+      room.phase = savedMeta.phase;
+      room.agendas = savedMeta.agendas;
+      room.timerStartedAt = savedMeta.timerStartedAt;
+      room.timerElapsedMs = savedMeta.timerElapsedMs;
+      room.timerRunning = savedMeta.timerRunning;
+      if (!room.agenda && savedMeta.agenda) {
+        room.agenda = savedMeta.agenda;
+      }
+    }
     if (!room.agenda && savedAgenda) {
       room.agenda = savedAgenda;
     }
@@ -485,11 +602,174 @@ export async function selectRelevantSpeakers(
 export type BoardCycleDeps = {
   selectorClient?: BoardLlmSelectorClient | null;
   streamClient?: BoardLlmStreamClient | null;
+  agendaPlannerClient?: BoardAgendaPlannerClient | null;
   model?: string;
   persistMessage?: (msg: BoardMessage) => Promise<void>;
+  saveMetaFn?: (room: BoardRoomRuntime) => Promise<void>;
   selectSpeakersFn?: typeof selectRelevantSpeakers;
   sleepFn?: (ms: number, signal: AbortSignal) => Promise<void>;
+  nowFn?: () => number;
 };
+
+const AGENDA_PLANNER_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    agendas: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+    },
+  },
+  required: ["agendas"],
+};
+
+export function createGeminiAgendaPlannerClient(
+  apiKey: string | undefined = env.GEMINI_API_KEY,
+): BoardAgendaPlannerClient | null {
+  const trimmedKey = apiKey?.trim();
+  if (!trimmedKey) {
+    return null;
+  }
+  const ai = new GoogleGenAI({ apiKey: trimmedKey });
+  return {
+    async planAgendas({ systemInstruction, userPrompt, model, signal }) {
+      const response = await ai.models.generateContent({
+        model,
+        contents: userPrompt,
+        config: {
+          systemInstruction,
+          responseMimeType: "application/json",
+          responseSchema: AGENDA_PLANNER_SCHEMA,
+          temperature: 0.35,
+          maxOutputTokens: 256,
+          abortSignal: signal,
+        },
+      });
+      return response.text ?? "";
+    },
+  };
+}
+
+export function detectMeetingStartCommand(text: string): boolean {
+  const cleaned = text.trim();
+  if (!cleaned) return false;
+  return /^(?:(?:oke|ok|ya|sip|gas|lanjut|siap|sudah\s+cukup|cukup)[,\s]*)?(?:mulai(?:\s+rapat(?:\s+sekarang)?|\s+sekarang|\s+diskusi)?|start(?:\s+meeting)?|buka\s+rapat)[.!\s]*$/i.test(
+    cleaned,
+  ) || /\b(?:mulai\s+rapatnya|mulai\s+rapat\s+sekarang|langsung\s+mulai\s+rapat|kita\s+mulai\s+rapat|start\s+the\s+meeting)\b/i.test(
+    cleaned,
+  );
+}
+
+function applyDeterministicAgendaFallback(
+  currentAgendas: readonly string[],
+  userText: string,
+): string[] {
+  const next = [...currentAgendas];
+  const trimmed = userText.trim();
+  if (!trimmed) return next;
+
+  // Handle removal by index (e.g. "hapus agenda 2", "kurangi nomor 1")
+  const removeIdxMatch = trimmed.match(
+    /\b(?:hapus|kurangi|buang|hilangkan|skip|coret)\s+(?:agenda\s+)?(?:nomor\s+|no\.?\s*)?(\d+)\b/i,
+  );
+  if (removeIdxMatch && removeIdxMatch[1]) {
+    const idx = Number.parseInt(removeIdxMatch[1], 10) - 1;
+    if (idx >= 0 && idx < next.length) {
+      next.splice(idx, 1);
+      return next;
+    }
+  }
+
+  // Handle explicit add command (e.g. "tambah agenda garansi")
+  const addMatch = trimmed.match(
+    /^\s*(?:tambah(?:kan)?|masuk(?:kan)?)\s+(?:agenda\s+)?(.+)$/i,
+  );
+  if (addMatch && addMatch[1]) {
+    const item = addMatch[1].trim().slice(0, 180);
+    if (item && !next.some((a) => a.toLowerCase() === item.toLowerCase())) {
+      next.push(item);
+    }
+    return next.slice(0, 8);
+  }
+
+  // Initial topic: add Chairman's topic + 1 practical suggestion if list was empty
+  const cleanTopic = trimmed.slice(0, 180);
+  if (next.length === 0) {
+    next.push(cleanTopic);
+    next.push("Perbandingan opsi dan pertimbangan biaya");
+    return next;
+  }
+
+  if (!next.some((a) => a.toLowerCase() === cleanTopic.toLowerCase())) {
+    next.push(cleanTopic);
+  }
+  return next.slice(0, 8);
+}
+
+export async function planAgendasWithModerator(
+  currentAgendas: readonly string[],
+  userText: string,
+  signal: AbortSignal,
+  deps: BoardCycleDeps = {},
+): Promise<string[]> {
+  const plannerClient =
+    deps.agendaPlannerClient !== undefined
+      ? deps.agendaPlannerClient
+      : createGeminiAgendaPlannerClient();
+
+  if (!plannerClient) {
+    return applyDeterministicAgendaFallback(currentAgendas, userText);
+  }
+
+  const systemInstruction = [
+    "Kamu membantu Jonathan (Moderator) menyusun daftar agenda rapat sebelum rapat dimulai.",
+    "Aturan:",
+    "- Jika daftar agenda masih kosong, buat 2 sampai 4 poin agenda singkat & relevan berdasarkan topik Chairman (gabungkan usulan Chairman + 1-2 saran tambahan yang masuk akal dari Moderator).",
+    "- Jika Chairman meminta menambah poin, tambahkan poin baru ke daftar yang ada.",
+    "- Jika Chairman meminta menghapus/mengurangi poin (berdasarkan nomor atau isi), hapus poin tersebut dari daftar.",
+    "- Jika Chairman mengubah/memperjelas poin, perbarui poin terkait.",
+    "- Kembalikan HANYA JSON: { \"agendas\": [\"...\"] } dengan maksimal 8 poin singkat (tanpa nomor di depan string).",
+  ].join("\n");
+
+  const userPrompt = [
+    "Daftar agenda saat ini:",
+    currentAgendas.length > 0
+      ? currentAgendas.map((a, idx) => `${idx + 1}. ${a}`).join("\n")
+      : "(Kosong)",
+    "",
+    `Pesan terbaru Chairman: ${userText}`,
+  ].join("\n");
+
+  try {
+    const raw = await plannerClient.planAgendas({
+      systemInstruction,
+      userPrompt,
+      model: deps.model ?? env.GEMINI_MODEL,
+      signal,
+    });
+    const parsed = JSON.parse(extractJsonText(raw)) as { agendas?: unknown };
+    if (Array.isArray(parsed.agendas)) {
+      const cleaned = parsed.agendas
+        .filter((item): item is string => typeof item === "string")
+        .map((item) => item.replace(/^\s*\d+[.)]\s*/, "").trim().slice(0, 180))
+        .filter((item) => item.length > 0)
+        .slice(0, 8);
+      if (cleaned.length > 0 || /\b(?:hapus|kurangi|buang|kosongkan)\b/i.test(userText)) {
+        return cleaned;
+      }
+    }
+  } catch {
+    // fallback below
+  }
+
+  return applyDeterministicAgendaFallback(currentAgendas, userText);
+}
+
+function formatAgendaList(agendas: readonly string[]): string {
+  if (agendas.length === 0) {
+    return "(Belum ada agenda)";
+  }
+  return agendas.map((item, idx) => `${idx + 1}. ${item}`).join("\n");
+}
 
 async function defaultPersistBoardMessage(msg: BoardMessage): Promise<void> {
   const createdAt = new Date(msg.timestamp);
@@ -557,8 +837,13 @@ async function generateSingleAiTurn(
     ? "Gunakan 'saya' untuk diri sendiri, sebut anggota lain dengan nama mereka, dan panggil user sebagai Chairman."
     : "Tulis seperti chat teks biasa yang singkat (1-2 kalimat, bahasa Indonesia sederhana & profesional), tanpa tanda * atau ** atau # dan tanpa label seperti Agenda/Hak Veto/Stop. Gunakan 'saya' untuk diri sendiri (jangan terlalu sering menyebut namamu sendiri), tetap sebut anggota lain dengan nama mereka, dan panggil user sebagai Chairman.";
 
+  const agendaContext =
+    room.agendas.length > 0
+      ? `Daftar agenda rapat (${room.agendas.length} poin):\n${formatAgendaList(room.agendas)}`
+      : `Topik diskusi saat ini: ${room.agenda.trim() || "(Ikuti pesan terbaru Chairman)"}`;
+
   const userPrompt = [
-    `Topik diskusi saat ini: ${room.agenda.trim() || "(Ikuti pesan terbaru Chairman)"}`,
+    agendaContext,
     "",
     "Peserta rapat:",
     Object.values(BOARD_PERSONAS)
@@ -679,6 +964,8 @@ export async function runBoardCycle(
   const waveId = `board_${randomUUID()}`;
   const selectSpeakers = deps.selectSpeakersFn ?? selectRelevantSpeakers;
   const sleep = deps.sleepFn ?? abortableSleep;
+  const now = deps.nowFn ?? Date.now;
+  const persistMeta = deps.saveMetaFn ?? saveBoardMeta;
 
   room.isProcessing = true;
   room.currentRebuttalRound = 0;
@@ -689,12 +976,87 @@ export async function runBoardCycle(
 
   let lastSpeakerId: BoardRoleId | undefined;
   let emittedAnyTurn = false;
+  const latestChairmanMessage = [...room.messages]
+    .reverse()
+    .find((m) => m.senderId === "chairman");
+  const latestChairmanText = latestChairmanMessage?.content ?? "";
 
   try {
     // Brief natural reading pause before the first AI replies
     await sleep(BOARD_INITIAL_READ_DELAY_MS, signal);
     if (signal.aborted) {
       return;
+    }
+
+    // FASE PRA-RAPAT — Penyusunan Agenda oleh Moderator (Jonathan) sebelum rapat dimulai
+    if (room.phase === "planning" || room.phase === "ended") {
+      const wantsToStart = detectMeetingStartCommand(latestChairmanText);
+
+      if (!wantsToStart) {
+        if (room.phase === "ended") {
+          room.phase = "planning";
+          room.agendas = [];
+          room.timerStartedAt = null;
+          room.timerElapsedMs = 0;
+          room.timerRunning = false;
+        }
+
+        room.agendas = await planAgendasWithModerator(
+          room.agendas,
+          latestChairmanText,
+          signal,
+          deps,
+        );
+        room.agenda = room.agendas.join("; ").slice(0, 500);
+        await persistMeta(room);
+        emitBoardState(room);
+
+        if (signal.aborted) {
+          return;
+        }
+
+        const agendaReadout =
+          room.agendas.length > 0
+            ? `Sebutkan jumlah agenda saat ini (${room.agendas.length} poin) dan bacakan daftarnya secara rapi:\n${formatAgendaList(room.agendas)}\nTawarkan ke Chairman apakah ada poin yang ingin ditambah atau dikurangi, atau ketik 'mulai rapat' untuk memulai.`
+            : "Daftar agenda saat ini masih kosong. Tanyakan kepada Chairman topik apa yang ingin dibahas dan berikan 1-2 saran singkat agar agenda bisa disusun sebelum rapat dimulai.";
+
+        await generateSingleAiTurn(
+          roomId,
+          "moderator",
+          agendaReadout,
+          signal,
+          deps,
+        );
+        return;
+      }
+
+      // Chairman explicitly requested to start the meeting!
+      if (room.agendas.length === 0 && room.agenda.trim()) {
+        room.agendas = [room.agenda.trim()];
+      } else if (room.agendas.length === 0) {
+        room.agendas = ["Pembahasan topik utama Chairman"];
+      }
+      room.agenda = room.agendas.join("; ").slice(0, 500);
+      room.phase = "in_progress";
+      room.timerStartedAt = now();
+      room.timerElapsedMs = 0;
+      room.timerRunning = true;
+      await persistMeta(room);
+      emitBoardState(room);
+
+      const startTurn = await generateSingleAiTurn(
+        roomId,
+        "moderator",
+        `Umumkan secara resmi dan singkat bahwa rapat dimulai sekarang dan timer diskusi mulai berjalan. Sebutkan kita akan membahas ${room.agendas.length} agenda (dimulai dari agenda pertama: "${room.agendas[0]}"), lalu persilakan tim memberi masukan awal.`,
+        signal,
+        deps,
+      );
+      if (startTurn) {
+        emittedAnyTurn = true;
+      }
+      if (signal.aborted) {
+        return;
+      }
     }
 
     // TAHAP 1 — Pendapat Awal (1–2 AI)
@@ -895,11 +1257,15 @@ export async function generateBoardMinutes(
     }
 
     // Fallback deterministic Markdown minutes if LLM key/stream is unavailable
+    const fallbackAgendaLines =
+      room.agendas.length > 0
+        ? room.agendas.map((item) => `- ${item}`)
+        : [`- ${room.agenda.trim() || "Belum ditetapkan"}`];
     const fallbackLines = [
       "# Notulen Rapat",
       "",
       "## Daftar Agenda",
-      `- ${room.agenda.trim() || "Belum ditetapkan"}`,
+      ...fallbackAgendaLines,
       "",
       "## Poin Diskusi",
       ...(room.messages.length > 0

@@ -27,6 +27,7 @@ import {
   generateBoardMinutes,
   getBoardRoomRuntime,
   loadBoardAgenda,
+  loadBoardMeta,
   removeBoardRoomRuntime,
   setBoardAgenda,
   stopBoardCycle,
@@ -202,7 +203,10 @@ export function createRoomsService(
       boardMeeting = { ...created, messages: [] };
     }
 
-    const boardAgenda = await loadBoardAgenda(boardMeeting.id);
+    const [boardAgenda, boardMeta] = await Promise.all([
+      loadBoardAgenda(boardMeeting.id),
+      loadBoardMeta(boardMeeting.id),
+    ]);
     const boardRuntime = getBoardRoomRuntime(boardMeeting.id);
 
     const summaries: RoomSummary[] = [
@@ -210,7 +214,15 @@ export function createRoomsService(
         id: boardMeeting.id,
         name: BOARD_MEETING_ROOM_TITLE,
         type: "board_meeting",
-        agenda: boardAgenda,
+        agenda: boardMeta?.agenda || boardAgenda,
+        agendas: boardRuntime?.agendas ?? boardMeta?.agendas ?? [],
+        phase: boardRuntime?.phase ?? boardMeta?.phase ?? "planning",
+        timer_started_at:
+          boardRuntime?.timerStartedAt ?? boardMeta?.timerStartedAt ?? null,
+        timer_elapsed_ms:
+          boardRuntime?.timerElapsedMs ?? boardMeta?.timerElapsedMs ?? 0,
+        timer_running:
+          boardRuntime?.timerRunning ?? boardMeta?.timerRunning ?? false,
         last_message_at: boardMeeting.lastMessageAt.toISOString(),
         last_message_preview:
           boardMeeting.messages[0]?.canonicalText.slice(0, 280) ?? null,
@@ -383,6 +395,7 @@ export function createRoomsService(
         `session:places:${room.id}`,
         `room:turn:${room.id}`,
         `board:agenda:${room.id}`,
+        `board:meta:${room.id}`,
       );
     } catch {
       // Best-effort Redis session cleanup

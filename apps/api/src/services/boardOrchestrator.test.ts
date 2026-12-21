@@ -4,6 +4,8 @@ import {
   BOARD_INITIAL_READ_DELAY_MS,
   BOARD_INTER_SPEAKER_DELAY_MS,
   BOARD_PRE_MODERATOR_DELAY_MS,
+  appendBoardMessage,
+  detectMeetingStartCommand,
   getOrCreateBoardRoom,
   isChairmanConcludingMessage,
   normalizeSelectedSpeakers,
@@ -84,6 +86,7 @@ describe("boardOrchestrator autonomous rebuttal loop", () => {
     const roomId = "test-board-room-1";
     removeBoardRoomRuntime(roomId);
     const room = getOrCreateBoardRoom(roomId);
+    room.phase = "in_progress";
     room.agenda = "Beli laptop baru budget 15 juta";
 
     const persisted: BoardMessage[] = [];
@@ -143,6 +146,7 @@ describe("boardOrchestrator autonomous rebuttal loop", () => {
     const roomId = "test-board-room-2";
     removeBoardRoomRuntime(roomId);
     const room = getOrCreateBoardRoom(roomId);
+    room.phase = "in_progress";
     room.agenda = "Pilih vendor cloud";
 
     const persisted: BoardMessage[] = [];
@@ -175,6 +179,7 @@ describe("boardOrchestrator autonomous rebuttal loop", () => {
     const roomId = "test-board-room-3";
     removeBoardRoomRuntime(roomId);
     const room = getOrCreateBoardRoom(roomId);
+    room.phase = "in_progress";
     room.agenda = "Evaluasi langganan SaaS";
 
     const persisted: BoardMessage[] = [];
@@ -199,6 +204,97 @@ describe("boardOrchestrator autonomous rebuttal loop", () => {
     assert.equal(persisted.length, 0);
     assert.equal(room.isProcessing, false);
     assert.equal(room.abortController, null);
+    removeBoardRoomRuntime(roomId);
+  });
+});
+
+describe("boardOrchestrator pre-meeting agenda preparation", () => {
+  it("prepares, edits, and starts meeting only after Chairman gives start signal", async () => {
+    const roomId = "test-board-agenda-1";
+    removeBoardRoomRuntime(roomId);
+    const room = getOrCreateBoardRoom(roomId);
+    assert.equal(room.phase, "planning");
+    assert.equal(detectMeetingStartCommand("mulai rapat"), true);
+    assert.equal(detectMeetingStartCommand("tambah agenda garansi"), false);
+
+    const persisted: BoardMessage[] = [];
+    const commonDeps = {
+      agendaPlannerClient: null,
+      sleepFn: async () => undefined,
+      saveMetaFn: async () => undefined,
+      nowFn: () => 1_700_000_000_000,
+      selectSpeakersFn: (async (_a: string, _h: BoardMessage[], mode: "initial" | "rebuttal") =>
+        mode === "initial" ? ["cto"] : []) as unknown as typeof selectRelevantSpeakers,
+      streamClient: {
+        async streamText({ onChunk }: { onChunk: (d: string) => void }) {
+          onChunk("Agenda tercatat.");
+          return "Agenda tercatat.";
+        },
+      },
+      persistMessage: async (msg: BoardMessage) => {
+        persisted.push(msg);
+      },
+    };
+
+    // 1. Chairman proposes initial topic -> only Moderator responds and builds agenda list
+    appendBoardMessage(roomId, {
+      id: "u1",
+      roomId,
+      senderId: "chairman",
+      senderName: "Chairman",
+      content: "Bahas beli keyboard kerja 1,5 juta",
+      timestamp: 1_700_000_000_000,
+    });
+    await runBoardCycle(roomId, commonDeps);
+    assert.equal(room.phase, "planning");
+    assert.equal(room.agendas.length, 2);
+    assert.deepEqual(
+      persisted.map((m) => m.senderId),
+      ["moderator"],
+    );
+
+    // 2. Chairman removes agenda 2 and adds custom agenda
+    appendBoardMessage(roomId, {
+      id: "u2",
+      roomId,
+      senderId: "chairman",
+      senderName: "Chairman",
+      content: "hapus agenda 2",
+      timestamp: 1_700_000_001_000,
+    });
+    await runBoardCycle(roomId, commonDeps);
+    assert.equal(room.agendas.length, 1);
+
+    appendBoardMessage(roomId, {
+      id: "u3",
+      roomId,
+      senderId: "chairman",
+      senderName: "Chairman",
+      content: "tambah agenda garansi dan layout",
+      timestamp: 1_700_000_002_000,
+    });
+    await runBoardCycle(roomId, commonDeps);
+    assert.equal(room.agendas.length, 2);
+    assert.equal(room.agendas[1], "garansi dan layout");
+
+    // 3. Chairman starts the meeting -> phase becomes in_progress, timer starts, board begins discussing
+    persisted.length = 0;
+    appendBoardMessage(roomId, {
+      id: "u4",
+      roomId,
+      senderId: "chairman",
+      senderName: "Chairman",
+      content: "mulai rapat",
+      timestamp: 1_700_000_003_000,
+    });
+    await runBoardCycle(roomId, commonDeps);
+    assert.equal(room.phase, "in_progress");
+    assert.equal(room.timerRunning, true);
+    assert.equal(room.timerStartedAt, 1_700_000_000_000);
+    assert.deepEqual(
+      persisted.map((m) => m.senderId),
+      ["moderator", "cto", "moderator"],
+    );
     removeBoardRoomRuntime(roomId);
   });
 });

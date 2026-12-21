@@ -4,6 +4,14 @@ import { PersonaIdSchema } from "./persona.schema.js";
 export const RoomTypeSchema = z.enum(["board_meeting", "tongkrongan"]);
 export type RoomType = z.infer<typeof RoomTypeSchema>;
 
+export const BoardMeetingPhaseSchema = z.enum([
+  "planning",
+  "in_progress",
+  "paused",
+  "ended",
+]);
+export type BoardMeetingPhase = z.infer<typeof BoardMeetingPhaseSchema>;
+
 export const BoardRoleIdSchema = z.enum([
   "chairman",
   "moderator",
@@ -48,6 +56,11 @@ export const RoomSummarySchema = z.object({
   name: z.string().min(1).max(100),
   type: RoomTypeSchema,
   agenda: z.string().max(500).default(""),
+  agendas: z.array(z.string().max(200)).optional(),
+  phase: BoardMeetingPhaseSchema.optional(),
+  timer_started_at: z.number().int().nullable().optional(),
+  timer_elapsed_ms: z.number().int().nonnegative().optional(),
+  timer_running: z.boolean().optional(),
   last_message_at: z.string().datetime(),
   last_message_preview: z.string().max(280).nullable().optional(),
   unread_count: z.number().int().nonnegative().default(0),

@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { PlaceCardSchema } from "./chat.schema.js";
-import { AnySpeakerIdSchema, BoardRoleIdSchema } from "./board.schema.js";
+import {
+  AnySpeakerIdSchema,
+  BoardMeetingPhaseSchema,
+  BoardRoleIdSchema,
+} from "./board.schema.js";
 import { PersonaIdSchema } from "./persona.schema.js";
 
 export const WsHandshakeQuerySchema = z.object({
@@ -158,6 +162,11 @@ export const WsBoardStatePayloadSchema = z.object({
   max_rebuttal_rounds: z.number().int().nonnegative(),
   active_speakers: z.array(BoardRoleIdSchema),
   agenda: z.string().max(500).optional(),
+  agendas: z.array(z.string().max(200)).optional(),
+  phase: BoardMeetingPhaseSchema.optional(),
+  timer_started_at: z.number().int().nullable().optional(),
+  timer_elapsed_ms: z.number().int().nonnegative().optional(),
+  timer_running: z.boolean().optional(),
 });
 export type WsBoardStatePayload = z.infer<typeof WsBoardStatePayloadSchema>;
 
