@@ -866,10 +866,16 @@ export async function generateBoardMinutes(
 
   try {
     const minutesDirective = [
-      "Susun notulensi rapat lengkap dalam format Markdown yang rapi dan siap ekspor.",
-      "Sertakan bagian: # Notulensi Board Meeting, ## Agenda, ## Poin Penting per Pembicara, ## Pro & Kontra, ## Status / Rekomendasi untuk Chairman, dan ## Tindak Lanjut.",
-      "Untuk tugas notulen ini, kamu boleh menulis lebih dari 4 kalimat agar lengkap, tetap ringkas, akurat, dan netral tanpa mengarang fakta di luar riwayat diskusi.",
-    ].join(" ");
+      "Susun notulen rapat dalam format Markdown yang sangat rapi berbentuk poin-poin singkat (bullet list `- `), bukan paragraf panjang.",
+      "Gunakan struktur bagian persis berikut:",
+      "# Notulen Rapat",
+      "## Daftar Agenda",
+      "## Poin Diskusi",
+      "## Opsi & Rekomendasi",
+      "## Keputusan",
+      "## Tindak Lanjut",
+      "Di setiap bagian, tulis poin-poin ringkas dengan awalan `- ` (sebutkan nama rekan yang menyampaikan poin jika relevan). Jangan mengarang fakta di luar riwayat diskusi.",
+    ].join("\n");
 
     const msg = await generateSingleAiTurn(
       roomId,
@@ -890,14 +896,18 @@ export async function generateBoardMinutes(
 
     // Fallback deterministic Markdown minutes if LLM key/stream is unavailable
     const fallbackLines = [
-      "# Notulensi Board Meeting",
+      "# Notulen Rapat",
       "",
-      `**Agenda:** ${room.agenda.trim() || "(Belum ditetapkan)"}`,
+      "## Daftar Agenda",
+      `- ${room.agenda.trim() || "Belum ditetapkan"}`,
       "",
-      "## Ringkasan Diskusi",
+      "## Poin Diskusi",
       ...(room.messages.length > 0
-        ? room.messages.map((m) => `- **${m.senderName}:** ${m.content.trim()}`)
-        : ["- Belum ada pesan dalam rapat ini."]),
+        ? room.messages.map((m) => `- ${m.senderName}: ${m.content.trim()}`)
+        : ["- Belum ada poin diskusi."]),
+      "",
+      "## Keputusan",
+      "- Menunggu keputusan akhir Chairman.",
     ];
     const fallbackMarkdown = fallbackLines.join("\n");
     const fallbackMsg: BoardMessage = {
