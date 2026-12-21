@@ -189,17 +189,20 @@ export function createAuthService(deps: AuthServiceDeps) {
       sessionId,
     });
 
+    const refreshMaxAgeSec = refreshTtlDays * 86400;
     const payload: AuthTokensResponse = {
       user: toUserPublic(user),
       access_token: signed.token,
       expires_in: signed.expiresIn,
+      refresh_token: refreshToken,
+      refresh_expires_in: refreshMaxAgeSec,
       ...(defaultRoomId ? { default_room_id: defaultRoomId } : {}),
     };
 
     return {
       payload,
       refreshToken,
-      refreshMaxAgeSec: refreshTtlDays * 86400,
+      refreshMaxAgeSec,
     };
   }
 

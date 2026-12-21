@@ -32,6 +32,7 @@ export class ApiClientError extends Error {
 
 type ApiClientAuthBridge = {
   getAccessToken: () => string | null;
+  getRefreshToken?: () => string | null;
   setAccessToken: (token: string | null, expiresIn?: number) => void;
   onRefreshSuccess?: (tokens: AuthTokensResponse) => void;
   onAuthFailure?: () => void;
@@ -123,6 +124,7 @@ async function refreshAccessTokenOnce(): Promise<string | null> {
 
   inflightRefresh = (async () => {
     try {
+      const storedRefreshToken = authBridge.getRefreshToken?.() ?? null;
       const response = await fetchWithTimeout(
         `${API_BASE_URL}/v1/auth/refresh`,
         {
@@ -130,7 +132,9 @@ async function refreshAccessTokenOnce(): Promise<string | null> {
           headers: {
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({}),
+          body: JSON.stringify(
+            storedRefreshToken ? { refresh_token: storedRefreshToken } : {},
+          ),
         },
       );
 

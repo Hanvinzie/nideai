@@ -62,8 +62,8 @@ export const EnvSchema = z.object({
     .string()
     .min(32, "JWT_SECRET must be at least 32 characters long"),
   JWT_ACCESS_TTL_SEC: z.coerce.number().int().positive().default(900),
-  REFRESH_TTL_GUEST_DAYS: z.coerce.number().int().positive().default(14),
-  REFRESH_TTL_REGISTERED_DAYS: z.coerce.number().int().positive().default(30),
+  REFRESH_TTL_GUEST_DAYS: z.coerce.number().int().positive().default(3),
+  REFRESH_TTL_REGISTERED_DAYS: z.coerce.number().int().positive().default(3),
   CORS_ALLOWED_ORIGINS: corsOriginsSchema,
   COOKIE_DOMAIN: optionalTrimmedString,
 

@@ -19,6 +19,103 @@ import {
   configureApiClientAuth,
 } from "@/lib/api-client";
 
+const SESSION_STORAGE_KEY = "nideai_session_v1";
+const SESSION_TTL_MS = 3 * 24 * 60 * 60 * 1000; // 3 days
+
+type PersistedDeviceSession = {
+  user: UserPublic;
+  accessToken: string;
+  accessExpiresAt: number;
+  refreshToken: string | null;
+  sessionExpiresAt: number;
+  defaultRoomId: string | null;
+};
+
+function readPersistedSession(): PersistedDeviceSession | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  try {
+    const raw = window.localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) {
+      return null;
+    }
+    const parsed = JSON.parse(raw) as Partial<PersistedDeviceSession>;
+    if (
+      !parsed ||
+      typeof parsed.accessToken !== "string" ||
+      typeof parsed.sessionExpiresAt !== "number" ||
+      !parsed.user ||
+      typeof parsed.user.id !== "string"
+    ) {
+      window.localStorage.removeItem(SESSION_STORAGE_KEY);
+      return null;
+    }
+
+    // Expire cleanly after 3 days without login
+    if (parsed.sessionExpiresAt <= Date.now()) {
+      window.localStorage.removeItem(SESSION_STORAGE_KEY);
+      return null;
+    }
+
+    return {
+      user: parsed.user,
+      accessToken: parsed.accessToken,
+      accessExpiresAt:
+        typeof parsed.accessExpiresAt === "number" ? parsed.accessExpiresAt : 0,
+      refreshToken:
+        typeof parsed.refreshToken === "string" ? parsed.refreshToken : null,
+      sessionExpiresAt: parsed.sessionExpiresAt,
+      defaultRoomId:
+        typeof parsed.defaultRoomId === "string" ? parsed.defaultRoomId : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writePersistedSession(
+  tokens: AuthTokensResponse,
+  fallbackDefaultRoomId: string | null,
+  existingRefreshToken: string | null,
+): PersistedDeviceSession | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  const now = Date.now();
+  const refreshTtlMs = tokens.refresh_expires_in
+    ? Math.min(tokens.refresh_expires_in * 1000, SESSION_TTL_MS)
+    : SESSION_TTL_MS;
+
+  const session: PersistedDeviceSession = {
+    user: tokens.user,
+    accessToken: tokens.access_token,
+    accessExpiresAt: now + tokens.expires_in * 1000,
+    refreshToken: tokens.refresh_token ?? existingRefreshToken,
+    sessionExpiresAt: now + refreshTtlMs,
+    defaultRoomId: tokens.default_room_id ?? fallbackDefaultRoomId,
+  };
+
+  try {
+    window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+  } catch {
+    // ignore quota / private mode storage errors
+  }
+
+  return session;
+}
+
+function clearPersistedSession(): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    window.localStorage.removeItem(SESSION_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export type AuthState = {
   authMode: AuthMode | null;
   features: BootstrapFeatures | null;
@@ -27,6 +124,7 @@ export type AuthState = {
   rooms: RoomSummary[];
   personas: PersonaPublic[];
   accessToken: string | null;
+  refreshToken: string | null;
   bootstrapped: boolean;
   isBootstrapping: boolean;
   isAuthenticating: boolean;
@@ -54,9 +152,16 @@ function getErrorMessage(error: unknown, fallback: string): string {
 
 export const useAuthStore = create<AuthState>((set, get) => {
   const applyAuthTokens = (tokens: AuthTokensResponse) => {
+    const prev = get();
+    const persisted = writePersistedSession(
+      tokens,
+      prev.defaultRoomId,
+      prev.refreshToken,
+    );
     set((state) => ({
       user: tokens.user,
       accessToken: tokens.access_token,
+      refreshToken: persisted?.refreshToken ?? tokens.refresh_token ?? state.refreshToken,
       defaultRoomId: tokens.default_room_id ?? state.defaultRoomId,
       error: null,
     }));
@@ -70,6 +175,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
     rooms: [],
     personas: [],
     accessToken: null,
+    refreshToken: null,
     bootstrapped: false,
     isBootstrapping: false,
     isAuthenticating: false,
@@ -78,19 +184,28 @@ export const useAuthStore = create<AuthState>((set, get) => {
     bootstrap: async () => {
       set({ isBootstrapping: true, error: null });
       try {
+        // Hydrate active 3-day browser/device session before hitting /v1/bootstrap
+        const stored = readPersistedSession();
+        if (stored && !get().accessToken) {
+          const isAccessStillValid = stored.accessExpiresAt > Date.now() + 30_000;
+          set({
+            user: stored.user,
+            accessToken: isAccessStillValid ? stored.accessToken : null,
+            refreshToken: stored.refreshToken,
+            defaultRoomId: stored.defaultRoomId,
+          });
+        }
+
         let data = await apiRequest<BootstrapResponse>("/v1/bootstrap", {
           method: "GET",
         });
 
-        if (
-          !data.user &&
-          data.auth_mode !== "dev_bypass" &&
-          !get().accessToken
-        ) {
+        if (!data.user && data.auth_mode !== "dev_bypass") {
+          const storedRefresh = get().refreshToken ?? stored?.refreshToken ?? null;
           try {
             const refreshed = await apiPost<AuthTokensResponse>(
               "/v1/auth/refresh",
-              {},
+              storedRefresh ? { refresh_token: storedRefresh } : {},
               { skipAuthRefresh: true },
             );
             applyAuthTokens(refreshed);
@@ -98,14 +213,20 @@ export const useAuthStore = create<AuthState>((set, get) => {
               method: "GET",
             });
           } catch {
-            // No active refresh session cookie; proceed with unauthenticated bootstrap
+            // No valid refresh session left — clear stale local session
+            clearPersistedSession();
+            set({
+              user: null,
+              accessToken: null,
+              refreshToken: null,
+            });
           }
         }
 
         set((state) => ({
           authMode: data.auth_mode,
           features: data.features,
-          user: data.user ?? state.user,
+          user: data.user ?? (data.auth_mode === "dev_bypass" ? state.user : null),
           defaultRoomId: data.default_room_id ?? state.defaultRoomId,
           rooms: data.rooms ?? state.rooms,
           personas: data.personas,
@@ -233,9 +354,11 @@ export const useAuthStore = create<AuthState>((set, get) => {
       } catch {
         // Clear local auth state regardless of network outcome
       } finally {
+        clearPersistedSession();
         set({
           user: null,
           accessToken: null,
+          refreshToken: null,
           defaultRoomId: null,
           rooms: [],
           isAuthenticating: false,
@@ -249,20 +372,32 @@ export const useAuthStore = create<AuthState>((set, get) => {
 
 configureApiClientAuth({
   getAccessToken: () => useAuthStore.getState().accessToken,
+  getRefreshToken: () =>
+    useAuthStore.getState().refreshToken ?? readPersistedSession()?.refreshToken ?? null,
   setAccessToken: (token) => {
     useAuthStore.setState({ accessToken: token });
   },
   onRefreshSuccess: (tokens) => {
+    const prev = useAuthStore.getState();
+    const persisted = writePersistedSession(
+      tokens,
+      prev.defaultRoomId,
+      prev.refreshToken,
+    );
     useAuthStore.setState((state) => ({
       user: tokens.user,
       accessToken: tokens.access_token,
+      refreshToken:
+        persisted?.refreshToken ?? tokens.refresh_token ?? state.refreshToken,
       defaultRoomId: tokens.default_room_id ?? state.defaultRoomId,
     }));
   },
   onAuthFailure: () => {
+    clearPersistedSession();
     useAuthStore.setState({
       user: null,
       accessToken: null,
+      refreshToken: null,
     });
   },
 });

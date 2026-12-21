@@ -105,6 +105,8 @@ export const AuthTokensResponseSchema = z.object({
   user: UserPublicSchema,
   access_token: z.string().min(1),
   expires_in: z.number().int().positive(),
+  refresh_token: z.string().min(1).optional(),
+  refresh_expires_in: z.number().int().positive().optional(),
   default_room_id: z.string().uuid().optional(),
 });
 export type AuthTokensResponse = z.infer<typeof AuthTokensResponseSchema>;
