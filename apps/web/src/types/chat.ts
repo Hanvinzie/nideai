@@ -23,11 +23,18 @@ export interface Message {
   isStreaming?: boolean;
 }
 
+export type BoardMeetingPhase = "planning" | "in_progress" | "paused" | "ended";
+
 export interface RoomState {
   roomId: string;
   name: string;
   type: RoomType;
   agenda: string;
+  agendas?: string[];
+  phase?: BoardMeetingPhase;
+  timerStartedAt?: number | null;
+  timerElapsedMs?: number;
+  timerRunning?: boolean;
   messages: Message[];
   isProcessing: boolean;
   unreadCount: number;
@@ -55,6 +62,11 @@ export function createInitialRoomState(params: {
     name: params.name,
     type: params.type,
     agenda: params.agenda ?? "",
+    agendas: [],
+    phase: isBoard ? "planning" : undefined,
+    timerStartedAt: null,
+    timerElapsedMs: 0,
+    timerRunning: false,
     messages: [],
     isProcessing: false,
     unreadCount: DEFAULT_UNREAD_COUNT,

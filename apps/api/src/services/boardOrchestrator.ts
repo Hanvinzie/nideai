@@ -649,6 +649,78 @@ export function createGeminiAgendaPlannerClient(
   };
 }
 
+export type ModeratorTimerCommand = "pause" | "resume" | "reset" | "end";
+
+export function getMeetingElapsedMs(
+  room: Pick<BoardRoomRuntime, "timerElapsedMs" | "timerRunning" | "timerStartedAt">,
+  nowMs: number = Date.now(),
+): number {
+  const base = Math.max(0, room.timerElapsedMs);
+  if (room.timerRunning && room.timerStartedAt !== null) {
+    return base + Math.max(0, nowMs - room.timerStartedAt);
+  }
+  return base;
+}
+
+export function formatDurationIndonesian(ms: number): string {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+
+  const parts: string[] = [];
+  if (hours > 0) parts.push(`${hours} jam`);
+  if (minutes > 0) parts.push(`${minutes} menit`);
+  if (seconds > 0 || parts.length === 0) parts.push(`${seconds} detik`);
+  return parts.join(" ");
+}
+
+export function detectModeratorTimerCommand(
+  text: string,
+): ModeratorTimerCommand | null {
+  const cleaned = text.trim();
+  if (!cleaned) return null;
+
+  if (
+    /\b(?:reset|ulang(?:i)?|nolkan)\s*(?:timer|waktu)(?:\s*rapat)?\b/i.test(
+      cleaned,
+    )
+  ) {
+    return "reset";
+  }
+
+  if (
+    /\b(?:pause|jeda)\s*(?:timer|waktu|rapat|diskusi)?\b/i.test(cleaned) ||
+    /\bistirahat\s+(?:dulu|sebentar)\b/i.test(cleaned)
+  ) {
+    return "pause";
+  }
+
+  if (
+    /\b(?:resume|lanjut(?:kan)?)\s*(?:timer|waktu|rapat|diskusi)\b/i.test(
+      cleaned,
+    ) ||
+    /^(?:@?(?:jonathan|moderator)[,\s]*)?(?:resume|lanjut(?:kan)?\s*timer|lanjut\s*rapat)[.!\s]*$/i.test(
+      cleaned,
+    )
+  ) {
+    return "resume";
+  }
+
+  if (
+    /\b(?:tutup\s+rapat|selesai(?:kan)?\s+rapat|akhiri\s+rapat|rapat\s+selesai|sudahi\s+rapat)\b/i.test(
+      cleaned,
+    ) ||
+    /^(?:@?(?:jonathan|moderator)[,\s]*)?(?:selesai|rapat\s+cukup|tutup\s+rapatnya)[.!\s]*$/i.test(
+      cleaned,
+    )
+  ) {
+    return "end";
+  }
+
+  return null;
+}
+
 export function detectMeetingStartCommand(text: string): boolean {
   const cleaned = text.trim();
   if (!cleaned) return false;
@@ -988,6 +1060,92 @@ export async function runBoardCycle(
       return;
     }
 
+    // KONTROL TIMER & PENUTUPAN RAPAT VIA CHAT KE MODERATOR
+    const timerCommand = detectModeratorTimerCommand(latestChairmanText);
+    if (timerCommand) {
+      const currentNow = now();
+      if (timerCommand === "pause") {
+        room.timerElapsedMs = getMeetingElapsedMs(room, currentNow);
+        room.timerStartedAt = null;
+        room.timerRunning = false;
+        if (room.phase === "in_progress") {
+          room.phase = "paused";
+        }
+        await persistMeta(room);
+        emitBoardState(room);
+        const durationStr = formatDurationIndonesian(room.timerElapsedMs);
+        await generateSingleAiTurn(
+          roomId,
+          "moderator",
+          `Konfirmasi singkat ke Chairman bahwa timer rapat sudah dijeda di ${durationStr}. Sampaikan bahwa rapat siap dilanjutkan kapan pun Chairman memberi aba-aba.`,
+          signal,
+          deps,
+        );
+        return;
+      }
+
+      if (timerCommand === "resume") {
+        room.phase = "in_progress";
+        room.timerStartedAt = currentNow;
+        room.timerRunning = true;
+        await persistMeta(room);
+        emitBoardState(room);
+        const durationStr = formatDurationIndonesian(room.timerElapsedMs);
+        await generateSingleAiTurn(
+          roomId,
+          "moderator",
+          `Konfirmasi singkat ke Chairman bahwa timer rapat dilanjutkan kembali dari ${durationStr} dan diskusi bisa diteruskan.`,
+          signal,
+          deps,
+        );
+        return;
+      }
+
+      if (timerCommand === "reset") {
+        room.timerElapsedMs = 0;
+        room.timerStartedAt = room.phase === "in_progress" ? currentNow : null;
+        room.timerRunning = room.phase === "in_progress";
+        await persistMeta(room);
+        emitBoardState(room);
+        await generateSingleAiTurn(
+          roomId,
+          "moderator",
+          "Konfirmasi singkat ke Chairman bahwa timer rapat sudah di-reset ke 0 detik.",
+          signal,
+          deps,
+        );
+        return;
+      }
+
+      if (timerCommand === "end") {
+        const totalMs = getMeetingElapsedMs(room, currentNow);
+        room.timerElapsedMs = totalMs;
+        room.timerStartedAt = null;
+        room.timerRunning = false;
+        room.phase = "ended";
+        await persistMeta(room);
+        emitBoardState(room);
+        const durationStr = formatDurationIndonesian(totalMs);
+        await generateSingleAiTurn(
+          roomId,
+          "moderator",
+          `Tutup rapat secara sopan dan ringkas. Wajib sebutkan bahwa total lama waktu diskusi rapat ini adalah ${durationStr}, lalu sampaikan bahwa notulen bisa langsung diekspor bila Chairman membutuhkannya.`,
+          signal,
+          deps,
+        );
+        return;
+      }
+    }
+
+    // Jika rapat sedang di-pause dan Chairman langsung mengirim pesan bahasan baru, otomatis resume timer
+    if (room.phase === "paused") {
+      room.phase = "in_progress";
+      room.timerStartedAt = now();
+      room.timerRunning = true;
+      await persistMeta(room);
+      emitBoardState(room);
+    }
+
     // FASE PRA-RAPAT — Penyusunan Agenda oleh Moderator (Jonathan) sebelum rapat dimulai
     if (room.phase === "planning" || room.phase === "ended") {
       const wantsToStart = detectMeetingStartCommand(latestChairmanText);
@@ -1227,6 +1385,7 @@ export async function generateBoardMinutes(
   emitBoardState(room);
 
   try {
+    const durationLabel = formatDurationIndonesian(getMeetingElapsedMs(room));
     const minutesDirective = [
       "Susun notulen rapat dalam format Markdown yang sangat rapi berbentuk poin-poin singkat (bullet list `- `), bukan paragraf panjang.",
       "Gunakan struktur bagian persis berikut:",
@@ -1235,7 +1394,9 @@ export async function generateBoardMinutes(
       "## Poin Diskusi",
       "## Opsi & Rekomendasi",
       "## Keputusan",
+      "## Durasi Rapat",
       "## Tindak Lanjut",
+      `Pada bagian ## Durasi Rapat, cantumkan: - Total durasi diskusi: ${durationLabel}.`,
       "Di setiap bagian, tulis poin-poin ringkas dengan awalan `- ` (sebutkan nama rekan yang menyampaikan poin jika relevan). Jangan mengarang fakta di luar riwayat diskusi.",
     ].join("\n");
 
@@ -1274,6 +1435,9 @@ export async function generateBoardMinutes(
       "",
       "## Keputusan",
       "- Menunggu keputusan akhir Chairman.",
+      "",
+      "## Durasi Rapat",
+      `- Total durasi diskusi: ${durationLabel}`,
     ];
     const fallbackMarkdown = fallbackLines.join("\n");
     const fallbackMsg: BoardMessage = {

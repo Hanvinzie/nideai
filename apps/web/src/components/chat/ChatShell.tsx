@@ -274,6 +274,10 @@ export function ChatShell() {
               typingSpeakers={activeTyping}
               isProcessing={activeRoom.isProcessing}
               locationEnabled={locationEnabled}
+              meetingPhase={activeRoom.phase}
+              timerStartedAt={activeRoom.timerStartedAt}
+              timerElapsedMs={activeRoom.timerElapsedMs}
+              timerRunning={activeRoom.timerRunning}
               onBack={() => selectRoom(null)}
               onOpenMembers={handleOpenMembers}
               onOpenInfo={handleOpenInfo}

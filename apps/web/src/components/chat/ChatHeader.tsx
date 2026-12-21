@@ -1,7 +1,9 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { ArrowLeft, Info, MapPin } from "lucide-react";
 import type { AnySpeakerId, RoomType } from "@app/shared-contracts";
+import type { BoardMeetingPhase } from "@/types/chat";
 import { formatTypingSubtitle, type PersonaVisual } from "./persona-meta";
 
 type ChatHeaderProps = {
@@ -12,10 +14,23 @@ type ChatHeaderProps = {
   typingSpeakers: readonly AnySpeakerId[];
   isProcessing: boolean;
   locationEnabled: boolean;
+  meetingPhase?: BoardMeetingPhase;
+  timerStartedAt?: number | null;
+  timerElapsedMs?: number;
+  timerRunning?: boolean;
   onBack: () => void;
   onOpenMembers: () => void;
   onOpenInfo: () => void;
 };
+
+function formatClockElapsed(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return hrs > 0 ? `${pad(hrs)}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
+}
 
 export function ChatHeader({
   roomName,
@@ -25,11 +40,34 @@ export function ChatHeader({
   typingSpeakers,
   isProcessing,
   locationEnabled,
+  meetingPhase,
+  timerStartedAt = null,
+  timerElapsedMs = 0,
+  timerRunning = false,
   onBack,
   onOpenMembers,
   onOpenInfo,
 }: ChatHeaderProps) {
   const isBoard = roomType === "board_meeting";
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!isBoard || !timerRunning || !timerStartedAt) {
+      return;
+    }
+    setNowMs(Date.now());
+    const interval = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [isBoard, timerRunning, timerStartedAt]);
+
+  const liveElapsedMs =
+    timerElapsedMs +
+    (timerRunning && timerStartedAt ? Math.max(0, nowMs - timerStartedAt) : 0);
+  const showTimer =
+    isBoard && (timerRunning || liveElapsedMs > 0 || meetingPhase === "paused");
+
   const isActive = typingSpeakers.length > 0 || isProcessing;
   const subtitle =
     typingSpeakers.length > 0
@@ -97,6 +135,30 @@ export function ChatHeader({
           </p>
         </div>
       </button>
+
+      {/* Compact live forward timer pill for Board Meeting */}
+      {showTimer && (
+        <div
+          aria-label="Durasi rapat"
+          className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[11.5px] font-semibold tabular-nums ${
+            timerRunning
+              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+              : "border-zinc-300 bg-zinc-100 text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
+          }`}
+        >
+          <span
+            aria-hidden="true"
+            className={`h-1.5 w-1.5 rounded-full ${
+              timerRunning
+                ? "animate-pulse bg-emerald-500"
+                : meetingPhase === "paused"
+                  ? "bg-amber-500"
+                  : "bg-zinc-400"
+            }`}
+          />
+          <span>{formatClockElapsed(liveElapsedMs)}</span>
+        </div>
+      )}
 
       <button
         type="button"

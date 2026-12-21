@@ -14,6 +14,7 @@ import { prisma } from "../../lib/prisma.js";
 import { redis } from "../../lib/redis.js";
 import {
   appendBoardMessage,
+  detectModeratorTimerCommand,
   hydrateBoardRoomFromDb,
   isChairmanConcludingMessage,
   runBoardCycle,
@@ -300,8 +301,12 @@ export function registerWsGateway(
                 isStreaming: false,
               });
 
-              // If Chairman is explicitly stopping/concluding, do not launch another rebuttal round
-              if (!isChairmanConcludingMessage(text)) {
+              // Allow Moderator timer/end commands to run so Jonathan announces pause/reset/duration;
+              // skip only pure abrupt veto/stop commands.
+              if (
+                detectModeratorTimerCommand(text) !== null ||
+                !isChairmanConcludingMessage(text)
+              ) {
                 void runBoardCycle(session.roomId);
               }
               return;

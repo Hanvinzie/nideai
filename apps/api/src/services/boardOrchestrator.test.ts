@@ -6,6 +6,8 @@ import {
   BOARD_PRE_MODERATOR_DELAY_MS,
   appendBoardMessage,
   detectMeetingStartCommand,
+  detectModeratorTimerCommand,
+  formatDurationIndonesian,
   getOrCreateBoardRoom,
   isChairmanConcludingMessage,
   normalizeSelectedSpeakers,
@@ -295,6 +297,104 @@ describe("boardOrchestrator pre-meeting agenda preparation", () => {
       persisted.map((m) => m.senderId),
       ["moderator", "cto", "moderator"],
     );
+    removeBoardRoomRuntime(roomId);
+  });
+});
+
+describe("boardOrchestrator meeting timer chat controls", () => {
+  it("formats Indonesian duration strings and handles pause, resume, reset, and end commands", async () => {
+    assert.equal(formatDurationIndonesian(45_000), "45 detik");
+    assert.equal(formatDurationIndonesian(12 * 60_000 + 35_000), "12 menit 35 detik");
+    assert.equal(
+      formatDurationIndonesian(3600_000 + 5 * 60_000 + 12_000),
+      "1 jam 5 menit 12 detik",
+    );
+    assert.equal(detectModeratorTimerCommand("Jonathan pause timer"), "pause");
+    assert.equal(detectModeratorTimerCommand("lanjut timer"), "resume");
+    assert.equal(detectModeratorTimerCommand("reset timer rapat"), "reset");
+    assert.equal(detectModeratorTimerCommand("tutup rapat"), "end");
+
+    const roomId = "test-board-timer-1";
+    removeBoardRoomRuntime(roomId);
+    const room = getOrCreateBoardRoom(roomId);
+    room.phase = "in_progress";
+    room.timerStartedAt = 1_000_000;
+    room.timerElapsedMs = 0;
+    room.timerRunning = true;
+
+    let clock = 1_000_000;
+    const prompts: string[] = [];
+    const deps = {
+      sleepFn: async () => undefined,
+      saveMetaFn: async () => undefined,
+      nowFn: () => clock,
+      streamClient: {
+        async streamText({ userPrompt, onChunk }: { userPrompt: string; onChunk: (d: string) => void }) {
+          prompts.push(userPrompt);
+          onChunk("Baik, Chairman.");
+          return "Baik, Chairman.";
+        },
+      },
+      persistMessage: async () => undefined,
+    };
+
+    // Pause after 90 seconds
+    clock = 1_090_000;
+    appendBoardMessage(roomId, {
+      id: "t1",
+      roomId,
+      senderId: "chairman",
+      senderName: "Chairman",
+      content: "Jonathan pause timer sebentar",
+      timestamp: clock,
+    });
+    await runBoardCycle(roomId, deps);
+    assert.equal(room.phase, "paused");
+    assert.equal(room.timerRunning, false);
+    assert.equal(room.timerElapsedMs, 90_000);
+
+    // Resume 60s later (paused time must not be counted)
+    clock = 1_150_000;
+    appendBoardMessage(roomId, {
+      id: "t2",
+      roomId,
+      senderId: "chairman",
+      senderName: "Chairman",
+      content: "lanjut timer",
+      timestamp: clock,
+    });
+    await runBoardCycle(roomId, deps);
+    assert.equal(room.phase, "in_progress");
+    assert.equal(room.timerRunning, true);
+    assert.equal(room.timerElapsedMs, 90_000);
+
+    // End 35s later -> total elapsed = 125s (2 menit 5 detik)
+    clock = 1_185_000;
+    appendBoardMessage(roomId, {
+      id: "t3",
+      roomId,
+      senderId: "chairman",
+      senderName: "Chairman",
+      content: "tutup rapat",
+      timestamp: clock,
+    });
+    await runBoardCycle(roomId, deps);
+    assert.equal(room.phase, "ended");
+    assert.equal(room.timerRunning, false);
+    assert.equal(room.timerElapsedMs, 125_000);
+    assert.match(prompts[prompts.length - 1] ?? "", /2 menit 5 detik/);
+
+    // Reset timer
+    appendBoardMessage(roomId, {
+      id: "t4",
+      roomId,
+      senderId: "chairman",
+      senderName: "Chairman",
+      content: "reset timer",
+      timestamp: clock + 1000,
+    });
+    await runBoardCycle(roomId, deps);
+    assert.equal(room.timerElapsedMs, 0);
     removeBoardRoomRuntime(roomId);
   });
 });

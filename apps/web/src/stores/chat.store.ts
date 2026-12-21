@@ -237,6 +237,13 @@ export const useChatStore = create<ChatState>((set, get) => ({
           initial.maxRebuttalRounds =
             summary.max_rebuttal_rounds ??
             (summary.type === "board_meeting" ? 2 : 0);
+          if (summary.type === "board_meeting") {
+            initial.agendas = summary.agendas ?? [];
+            initial.phase = summary.phase ?? "planning";
+            initial.timerStartedAt = summary.timer_started_at ?? null;
+            initial.timerElapsedMs = summary.timer_elapsed_ms ?? 0;
+            initial.timerRunning = summary.timer_running ?? false;
+          }
           if (summary.last_message_preview) {
             initial.messages = [
               {
@@ -469,12 +476,27 @@ export const useChatStore = create<ChatState>((set, get) => ({
       timezone: getClientTimezone(),
     });
 
-    const isConcluding =
+    const isTimerOrEndCmd =
       room.type === "board_meeting" &&
-      (/^(?:stop|cukup|sudahi|veto|batal|tutup(?:\s+rapat)?|selesai|oke\s+fix|deal)[.!\s]*$/i.test(
+      (/\b(?:reset|ulang(?:i)?|nolkan)\s*(?:timer|waktu)(?:\s*rapat)?\b/i.test(
         text,
       ) ||
-        /\b(?:saya\s+putuskan|chairman\s+putuskan|keputusan\s+akhir|sudahi\s+pembahasan|hentikan\s+diskusi|cukup\s+sampai\s+sini|tutup\s+rapat|saya\s+veto)\b/i.test(
+        /\b(?:pause|jeda)\s*(?:timer|waktu|rapat|diskusi)?\b/i.test(text) ||
+        /\bistirahat\s+(?:dulu|sebentar)\b/i.test(text) ||
+        /\b(?:resume|lanjut(?:kan)?)\s*(?:timer|waktu|rapat|diskusi)\b/i.test(
+          text,
+        ) ||
+        /\b(?:tutup\s+rapat|selesai(?:kan)?\s+rapat|akhiri\s+rapat|rapat\s+selesai|sudahi\s+rapat)\b/i.test(
+          text,
+        ));
+
+    const isConcluding =
+      room.type === "board_meeting" &&
+      !isTimerOrEndCmd &&
+      (/^(?:stop|cukup|sudahi|veto|batal|selesai|oke\s+fix|deal)[.!\s]*$/i.test(
+        text,
+      ) ||
+        /\b(?:saya\s+putuskan|chairman\s+putuskan|keputusan\s+akhir|sudahi\s+pembahasan|hentikan\s+diskusi|cukup\s+sampai\s+sini|saya\s+veto)\b/i.test(
           text,
         ));
 
@@ -890,6 +912,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
           max_rebuttal_rounds,
           active_speakers,
           agenda,
+          agendas,
+          phase,
+          timer_started_at,
+          timer_elapsed_ms,
+          timer_running,
         } = event.payload;
 
         set((state) => ({
@@ -900,6 +927,18 @@ export const useChatStore = create<ChatState>((set, get) => ({
             maxRebuttalRounds: max_rebuttal_rounds,
             activeSpeakers: active_speakers as RoleId[],
             agenda: agenda !== undefined ? agenda : room.agenda,
+            agendas: agendas !== undefined ? agendas : room.agendas,
+            phase: phase !== undefined ? phase : room.phase,
+            timerStartedAt:
+              timer_started_at !== undefined
+                ? timer_started_at
+                : room.timerStartedAt,
+            timerElapsedMs:
+              timer_elapsed_ms !== undefined
+                ? timer_elapsed_ms
+                : room.timerElapsedMs,
+            timerRunning:
+              timer_running !== undefined ? timer_running : room.timerRunning,
             abortController: is_processing ? room.abortController : null,
           })),
         }));
