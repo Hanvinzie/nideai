@@ -139,8 +139,10 @@ async function refreshAccessTokenOnce(): Promise<string | null> {
       );
 
       if (!response.ok) {
-        authBridge.setAccessToken(null);
-        authBridge.onAuthFailure?.();
+        if (response.status === 401 || response.status === 403) {
+          authBridge.setAccessToken(null);
+          authBridge.onAuthFailure?.();
+        }
         return null;
       }
 
@@ -229,6 +231,14 @@ export function apiPost<T>(
   options?: Omit<ApiRequestOptions, "method" | "body">,
 ): Promise<T> {
   return apiRequest<T>(path, { ...options, method: "POST", body });
+}
+
+export function apiPatch<T>(
+  path: string,
+  body?: unknown,
+  options?: Omit<ApiRequestOptions, "method" | "body">,
+): Promise<T> {
+  return apiRequest<T>(path, { ...options, method: "PATCH", body });
 }
 
 export function apiDelete<T>(

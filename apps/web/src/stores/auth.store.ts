@@ -219,14 +219,20 @@ export const useAuthStore = create<AuthState>((set, get) => {
               data = await apiRequest<BootstrapResponse>("/v1/bootstrap", {
                 method: "GET",
               });
-            } catch {
-              // No valid refresh session left — clear stale local session
-              clearPersistedSession();
-              set({
-                user: null,
-                accessToken: null,
-                refreshToken: null,
-              });
+            } catch (refreshError) {
+              const isAuthRejection =
+                refreshError instanceof ApiClientError &&
+                (refreshError.status === 401 || refreshError.status === 403);
+              if (isAuthRejection) {
+                clearPersistedSession();
+                set({
+                  user: null,
+                  accessToken: null,
+                  refreshToken: null,
+                });
+              } else {
+                throw refreshError;
+              }
             }
           }
 
