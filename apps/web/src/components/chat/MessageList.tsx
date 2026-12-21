@@ -42,8 +42,11 @@ type MessageListProps = {
   isKeyboardOpen?: boolean;
   hasReplyTarget?: boolean;
   composerFocusTick?: number;
+  externalJumpId?: string | null;
+  onExternalJumpHandled?: () => void;
   onLoadMore: () => Promise<void>;
   onReply: (message: ChatMessageItem) => void;
+  onToggleReaction?: (messageId: string, emoji: string) => void;
   onQuickPrompt?: (text: string) => void;
 };
 
@@ -51,6 +54,12 @@ const BOARD_STARTER_PROMPTS = [
   "Bantu evaluasi beli laptop baru budget 15 juta",
   "Review ide bisnis kafe kecil modal 100 juta",
   "Evaluasi tawaran pindah kerja: gaji naik 25% tapi WFO",
+] as const;
+
+const TONGKRONGAN_STARTER_PROMPTS = [
+  "Rekomendasi makan enak dekat sini dong",
+  "Lagi capek banget hari ini",
+  "Debat dulu: bubur diaduk vs nggak diaduk?",
 ] as const;
 
 function getDayKey(iso: string): string {
@@ -72,8 +81,11 @@ export function MessageList({
   isKeyboardOpen = false,
   hasReplyTarget = false,
   composerFocusTick = 0,
+  externalJumpId = null,
+  onExternalJumpHandled,
   onLoadMore,
   onReply,
+  onToggleReaction,
   onQuickPrompt,
 }: MessageListProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -314,6 +326,12 @@ export function MessageList({
     }, 1200);
   }, []);
 
+  useEffect(() => {
+    if (!externalJumpId) return;
+    handleJumpToMessage(externalJumpId);
+    onExternalJumpHandled?.();
+  }, [externalJumpId, handleJumpToMessage, onExternalJumpHandled]);
+
   const bottomSpacerClass = isKeyboardOpen
     ? hasReplyTarget
       ? "pb-36"
@@ -392,14 +410,21 @@ export function MessageList({
               </p>
             </div>
 
-            {roomType === "board_meeting" && onQuickPrompt && (
+            {onQuickPrompt && (
               <div className="mt-1 flex max-w-md flex-wrap justify-center gap-2">
-                {BOARD_STARTER_PROMPTS.map((prompt) => (
+                {(roomType === "board_meeting"
+                  ? BOARD_STARTER_PROMPTS
+                  : TONGKRONGAN_STARTER_PROMPTS
+                ).map((prompt) => (
                   <button
                     key={prompt}
                     type="button"
                     onClick={() => onQuickPrompt(prompt)}
-                    className="rounded-xl border border-zinc-200 bg-white px-3 py-2 text-left text-xs font-medium text-zinc-700 shadow-xs transition-colors hover:border-indigo-400 hover:bg-indigo-50/70 hover:text-indigo-700 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-indigo-500/50 dark:hover:bg-indigo-500/12 dark:hover:text-indigo-300"
+                    className={`rounded-xl border border-zinc-200 bg-white px-3 py-2 text-left text-xs font-medium text-zinc-700 shadow-xs transition-colors dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 ${
+                      roomType === "board_meeting"
+                        ? "hover:border-indigo-400 hover:bg-indigo-50/70 hover:text-indigo-700 dark:hover:border-indigo-500/50 dark:hover:bg-indigo-500/12 dark:hover:text-indigo-300"
+                        : "hover:border-emerald-400 hover:bg-emerald-50/70 hover:text-emerald-700 dark:hover:border-emerald-500/50 dark:hover:bg-emerald-500/12 dark:hover:text-emerald-300"
+                    }`}
                   >
                     {prompt}
                   </button>
@@ -471,10 +496,12 @@ export function MessageList({
                 quotedSenderColor={quotedSenderColor}
                 placeCard={msg.place_card}
                 voteCard={msg.vote_card ?? null}
+                attachment={msg.attachment ?? null}
                 reactions={msg.reactions}
                 personaMap={personaMap}
                 isHighlighted={highlightedId === msg.id}
                 onReply={onReply}
+                onToggleReaction={onToggleReaction}
                 onJumpToMessage={handleJumpToMessage}
               />
             </div>

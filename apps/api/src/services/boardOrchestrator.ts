@@ -22,6 +22,7 @@ import {
 import { env } from "../config/env.js";
 import { prisma } from "../lib/prisma.js";
 import { redis } from "../lib/redis.js";
+import type { MultimodalPartInput } from "../modules/attachments/attachment.service.js";
 
 export type BoardSelectionMode = "initial" | "rebuttal";
 
@@ -95,6 +96,7 @@ export interface BoardLlmStreamClient {
     userPrompt: string;
     model: string;
     signal: AbortSignal;
+    attachment?: MultimodalPartInput | null;
     onChunk: (delta: string) => void;
   }): Promise<string>;
 }
@@ -576,10 +578,31 @@ export function createGeminiStreamClient(
   const ai = new GoogleGenAI({ apiKey: trimmedKey });
 
   return {
-    async streamText({ systemInstruction, userPrompt, model, signal, onChunk }) {
+    async streamText({
+      systemInstruction,
+      userPrompt,
+      model,
+      signal,
+      attachment,
+      onChunk,
+    }) {
+      const contents = attachment
+        ? [
+            {
+              inlineData: {
+                mimeType: attachment.mimeType,
+                data: attachment.base64,
+              },
+            },
+            {
+              text: `${userPrompt}\n\n[Chairman melampirkan ${attachment.kind === "image" ? "gambar" : "dokumen"}: "${attachment.fileName}". Analisis isi lampiran ini secara konkret sesuai bidangmu.]`,
+            },
+          ]
+        : userPrompt;
+
       const stream = await ai.models.generateContentStream({
         model,
-        contents: userPrompt,
+        contents,
         config: {
           systemInstruction,
           temperature: 0.78,
@@ -730,6 +753,7 @@ export type BoardCycleDeps = {
   streamClient?: BoardLlmStreamClient | null;
   agendaPlannerClient?: BoardAgendaPlannerClient | null;
   voteClient?: BoardVoteClient | null;
+  attachment?: MultimodalPartInput | null;
   model?: string;
   persistMessage?: (
     msg: BoardMessage,
@@ -1141,6 +1165,7 @@ async function generateSingleAiTurn(
       userPrompt,
       model,
       signal,
+      attachment: deps.attachment,
       onChunk: (delta) => {
         if (signal.aborted) {
           return;

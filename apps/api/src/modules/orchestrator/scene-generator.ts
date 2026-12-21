@@ -7,6 +7,7 @@ import {
 } from "@app/shared-contracts";
 import { env } from "../../config/env.js";
 import { PERSONAS } from "../../config/personas.js";
+import type { MultimodalPartInput } from "../attachments/attachment.service.js";
 import type { BuiltScenePrompt } from "./prompt-builder.js";
 
 export const MAX_SPEAK_TURNS_PER_WAVE = 4;
@@ -73,7 +74,11 @@ const GEMINI_SCENE_SCHEMA: Schema = {
 };
 
 export interface LlmSceneClient {
-  generateJson(prompt: BuiltScenePrompt, model: string): Promise<string>;
+  generateJson(
+    prompt: BuiltScenePrompt,
+    model: string,
+    attachment?: MultimodalPartInput | null,
+  ): Promise<string>;
 }
 
 export function createGeminiSceneClient(
@@ -87,10 +92,28 @@ export function createGeminiSceneClient(
   const ai = new GoogleGenAI({ apiKey: trimmedKey });
 
   return {
-    async generateJson(prompt: BuiltScenePrompt, model: string): Promise<string> {
+    async generateJson(
+      prompt: BuiltScenePrompt,
+      model: string,
+      attachment?: MultimodalPartInput | null,
+    ): Promise<string> {
+      const contents = attachment
+        ? [
+            {
+              inlineData: {
+                mimeType: attachment.mimeType,
+                data: attachment.base64,
+              },
+            },
+            {
+              text: `${prompt.userPrompt}\n\n[User melampirkan ${attachment.kind === "image" ? "gambar" : "dokumen"}: "${attachment.fileName}". Tanggapi secara natural sesuai isi lampiran tersebut.]`,
+            },
+          ]
+        : prompt.userPrompt;
+
       const response = await ai.models.generateContent({
         model,
-        contents: prompt.userPrompt,
+        contents,
         config: {
           systemInstruction: prompt.systemInstruction,
           responseMimeType: "application/json",
@@ -232,6 +255,7 @@ export function createSceneGenerator(deps: SceneGeneratorDeps = {}) {
   async function generateScene(
     prompt: BuiltScenePrompt,
     constraints?: EnforceSceneConstraintsOptions,
+    attachment?: MultimodalPartInput | null,
   ): Promise<SceneOutput> {
     const client =
       deps.client !== undefined ? deps.client : createGeminiSceneClient();
@@ -242,7 +266,7 @@ export function createSceneGenerator(deps: SceneGeneratorDeps = {}) {
     let rawResponse: string;
     try {
       // Single-call policy: invoke LLM strictly once per wave.
-      rawResponse = await client.generateJson(prompt, model);
+      rawResponse = await client.generateJson(prompt, model, attachment);
     } catch (error) {
       console.error("[orchestrator] Gemini scene generation error:", error);
       return emptyScene();

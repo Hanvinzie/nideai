@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type {
   AnySpeakerId,
+  AttachmentUploadResponse,
   BoardAgendaResponse,
   BoardMinutesArchiveItem,
   BoardMinutesListResponse,
@@ -10,15 +11,28 @@ import type {
   BoardTimerControlResponse,
   BoardVoteResponse,
   CreateRoomRequest,
+  DeleteRoomMemoryResponse,
   DeleteRoomResponse,
   GetMessagesResponse,
   LocationSyncRequest,
   Message,
+  MessageAttachment,
+  RoomMemoryResponse,
   RoomSummary,
+  SearchMessagesResponse,
+  ToggleReactionResponse,
+  UpdateRoomMemoryRequest,
   WsServerEvent,
 } from "@app/shared-contracts";
 import { BOARD_CHAIRMAN, BOARD_PERSONAS } from "@/config/boardPersonas";
-import { apiDelete, apiGet, apiPatch, apiPost } from "@/lib/api-client";
+import {
+  apiDelete,
+  apiGet,
+  apiPatch,
+  apiPost,
+  apiPut,
+  apiUploadForm,
+} from "@/lib/api-client";
 import { ChatWsClient, type WsConnectionStatus } from "@/lib/ws-client";
 import {
   appendRoomMessage,
@@ -78,13 +92,43 @@ export type ChatState = {
   isManagingRoom: boolean;
   minutesArchive: Record<string, BoardMinutesArchiveItem[]>;
   isLoadingMinutesArchive: Record<string, boolean>;
+  roomMemory: Record<string, RoomMemoryResponse>;
+  isLoadingMemory: Record<string, boolean>;
+  isSavingMemory: Record<string, boolean>;
+  isUploadingAttachment: Record<string, boolean>;
 
   initRooms: (summaries: readonly RoomSummary[], isDesktop: boolean) => Promise<void>;
   selectRoom: (roomId: string | null) => void;
   disconnectAllRooms: () => void;
   loadMessages: (roomId: string) => Promise<void>;
   loadMoreMessages: (roomId: string) => Promise<void>;
-  sendMessage: (roomId: string, text: string, userId: string) => void;
+  sendMessage: (
+    roomId: string,
+    text: string,
+    userId: string,
+    attachment?: MessageAttachment | null,
+  ) => void;
+  uploadAttachment: (
+    roomId: string,
+    file: File,
+    previewDataUrl?: string | null,
+  ) => Promise<MessageAttachment | null>;
+  toggleReaction: (
+    roomId: string,
+    messageId: string,
+    emoji: string,
+  ) => Promise<void>;
+  searchMessages: (
+    roomId: string,
+    query: string,
+    senderId?: string,
+  ) => Promise<Message[]>;
+  loadRoomMemory: (roomId: string) => Promise<RoomMemoryResponse | null>;
+  updateRoomMemory: (
+    roomId: string,
+    payload: UpdateRoomMemoryRequest,
+  ) => Promise<RoomMemoryResponse | null>;
+  clearRoomMemory: (roomId: string) => Promise<boolean>;
   interruptTurn: (roomId: string) => void;
   createBoardRoom: (payload: CreateRoomRequest) => Promise<RoomSummary | null>;
   renameRoom: (roomId: string, name: string) => Promise<boolean>;
@@ -233,6 +277,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
   isManagingRoom: false,
   minutesArchive: {},
   isLoadingMinutesArchive: {},
+  roomMemory: {},
+  isLoadingMemory: {},
+  isSavingMemory: {},
+  isUploadingAttachment: {},
 
   initRooms: async (summaries, isDesktop) => {
     if (summaries.length === 0) {
@@ -463,12 +511,14 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }
   },
 
-  sendMessage: (roomId, rawText, userId) => {
-    const text = rawText.trim();
+  sendMessage: (roomId, rawText, userId, attachment = null) => {
+    const trimmedText = rawText.trim();
     const room = get().rooms[roomId];
-    if (!text || !room) {
+    if ((!trimmedText && !attachment) || !room) {
       return;
     }
+    const text =
+      trimmedText || (attachment ? `[Lampiran: ${attachment.file_name}]` : "");
 
     const { replyTarget } = get();
     const clientMsgId = `tmp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -489,6 +539,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       display_bubbles: [text.slice(0, 280)],
       canonical_text: text,
       place_card: null,
+      attachment: attachment ?? null,
       reactions: [],
       created_at: new Date().toISOString(),
       client_msg_id: clientMsgId,
@@ -498,8 +549,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
     const client = ensureWsClient(roomId);
     const sent = client.sendMessage({
       client_msg_id: clientMsgId,
-      text,
+      text: trimmedText,
       reply_to_message_id: replyToId,
+      attachment_id: attachment?.id ?? null,
       timezone: getClientTimezone(),
     });
 
@@ -570,6 +622,205 @@ export const useChatStore = create<ChatState>((set, get) => ({
         },
       };
     });
+  },
+
+  uploadAttachment: async (roomId, file, previewDataUrl = null) => {
+    set((state) => ({
+      isUploadingAttachment: {
+        ...state.isUploadingAttachment,
+        [roomId]: true,
+      },
+      error: null,
+    }));
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      if (previewDataUrl) {
+        formData.append("preview_data_url", previewDataUrl);
+      }
+      const res = await apiUploadForm<AttachmentUploadResponse>(
+        `/v1/rooms/${encodeURIComponent(roomId)}/attachments`,
+        formData,
+      );
+      return res.attachment;
+    } catch (error) {
+      set({
+        error:
+          error instanceof Error ? error.message : "Gagal mengunggah lampiran.",
+      });
+      return null;
+    } finally {
+      set((state) => ({
+        isUploadingAttachment: {
+          ...state.isUploadingAttachment,
+          [roomId]: false,
+        },
+      }));
+    }
+  },
+
+  toggleReaction: async (roomId, messageId, rawEmoji) => {
+    const emoji = rawEmoji.trim();
+    if (!emoji) return;
+
+    const prevList = get().roomMessages[roomId] ?? [];
+    const targetMsg = prevList.find((m) => m.id === messageId);
+    if (!targetMsg || targetMsg.delivery_status === "sending") return;
+
+    const previousReactions = targetMsg.reactions;
+    const exists = previousReactions.some(
+      (r) => r.speaker_id === "user" && r.emoji === emoji,
+    );
+    const optimisticReactions = exists
+      ? previousReactions.filter(
+          (r) => !(r.speaker_id === "user" && r.emoji === emoji),
+        )
+      : [
+          ...previousReactions,
+          {
+            emoji,
+            speaker_id: "user" as const,
+            created_at: new Date().toISOString(),
+          },
+        ];
+
+    // Optimistic update
+    set((state) => ({
+      roomMessages: {
+        ...state.roomMessages,
+        [roomId]: (state.roomMessages[roomId] ?? []).map((m) =>
+          m.id === messageId ? { ...m, reactions: optimisticReactions } : m,
+        ),
+      },
+    }));
+
+    try {
+      const data = await apiPost<ToggleReactionResponse>(
+        `/v1/rooms/${encodeURIComponent(roomId)}/messages/${encodeURIComponent(messageId)}/reactions`,
+        { emoji },
+      );
+      set((state) => ({
+        roomMessages: {
+          ...state.roomMessages,
+          [roomId]: (state.roomMessages[roomId] ?? []).map((m) =>
+            m.id === messageId ? { ...m, reactions: data.reactions } : m,
+          ),
+        },
+      }));
+    } catch {
+      // Rollback on failure
+      set((state) => ({
+        roomMessages: {
+          ...state.roomMessages,
+          [roomId]: (state.roomMessages[roomId] ?? []).map((m) =>
+            m.id === messageId ? { ...m, reactions: previousReactions } : m,
+          ),
+        },
+      }));
+    }
+  },
+
+  searchMessages: async (roomId, rawQuery, senderId) => {
+    const q = rawQuery.trim();
+    const sender = senderId?.trim() ?? "";
+    if (!q && !sender) return [];
+
+    const params = new URLSearchParams();
+    if (q) params.set("q", q);
+    if (sender) params.set("sender_id", sender);
+    params.set("limit", "30");
+
+    try {
+      const data = await apiGet<SearchMessagesResponse>(
+        `/v1/rooms/${encodeURIComponent(roomId)}/messages/search?${params.toString()}`,
+      );
+      return data.messages;
+    } catch {
+      return [];
+    }
+  },
+
+  loadRoomMemory: async (roomId) => {
+    set((state) => ({
+      isLoadingMemory: { ...state.isLoadingMemory, [roomId]: true },
+    }));
+    try {
+      const data = await apiGet<RoomMemoryResponse>(
+        `/v1/rooms/${encodeURIComponent(roomId)}/memory`,
+      );
+      set((state) => ({
+        roomMemory: { ...state.roomMemory, [roomId]: data },
+        isLoadingMemory: { ...state.isLoadingMemory, [roomId]: false },
+      }));
+      return data;
+    } catch {
+      set((state) => ({
+        isLoadingMemory: { ...state.isLoadingMemory, [roomId]: false },
+      }));
+      return get().roomMemory[roomId] ?? null;
+    }
+  },
+
+  updateRoomMemory: async (roomId, payload) => {
+    set((state) => ({
+      isSavingMemory: { ...state.isSavingMemory, [roomId]: true },
+      error: null,
+    }));
+    try {
+      const data = await apiPut<RoomMemoryResponse>(
+        `/v1/rooms/${encodeURIComponent(roomId)}/memory`,
+        payload,
+      );
+      set((state) => ({
+        roomMemory: { ...state.roomMemory, [roomId]: data },
+        isSavingMemory: { ...state.isSavingMemory, [roomId]: false },
+      }));
+      return data;
+    } catch (error) {
+      set((state) => ({
+        isSavingMemory: { ...state.isSavingMemory, [roomId]: false },
+        error:
+          error instanceof Error ? error.message : "Gagal menyimpan memori AI.",
+      }));
+      return null;
+    }
+  },
+
+  clearRoomMemory: async (roomId) => {
+    set((state) => ({
+      isSavingMemory: { ...state.isSavingMemory, [roomId]: true },
+      error: null,
+    }));
+    try {
+      await apiDelete<DeleteRoomMemoryResponse>(
+        `/v1/rooms/${encodeURIComponent(roomId)}/memory`,
+      );
+      set((state) => ({
+        roomMemory: {
+          ...state.roomMemory,
+          [roomId]: {
+            room_id: roomId,
+            summary_text: "",
+            user_facts: {
+              preferences: [],
+              recent_concerns: [],
+              personal_notes: [],
+              timeline_events: [],
+            },
+            updated_at: null,
+          },
+        },
+        isSavingMemory: { ...state.isSavingMemory, [roomId]: false },
+      }));
+      return true;
+    } catch (error) {
+      set((state) => ({
+        isSavingMemory: { ...state.isSavingMemory, [roomId]: false },
+        error:
+          error instanceof Error ? error.message : "Gagal menghapus memori AI.",
+      }));
+      return false;
+    }
   },
 
   interruptTurn: (roomId) => {
@@ -1369,11 +1620,24 @@ export const useChatStore = create<ChatState>((set, get) => ({
       }
 
       case "message.reaction": {
-        const { target_message_id, speaker_id, emoji } = event.payload;
+        const {
+          target_message_id,
+          speaker_id,
+          emoji,
+          action = "add",
+        } = event.payload;
         set((state) => {
           const list = (state.roomMessages[roomId] ?? []).map((msg) => {
             if (msg.id !== target_message_id) {
               return msg;
+            }
+            if (action === "remove") {
+              return {
+                ...msg,
+                reactions: msg.reactions.filter(
+                  (r) => !(r.speaker_id === speaker_id && r.emoji === emoji),
+                ),
+              };
             }
             const alreadyExists = msg.reactions.some(
               (r) => r.speaker_id === speaker_id && r.emoji === emoji,
@@ -1443,6 +1707,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
       isManagingRoom: false,
       minutesArchive: {},
       isLoadingMinutesArchive: {},
+      roomMemory: {},
+      isLoadingMemory: {},
+      isSavingMemory: {},
+      isUploadingAttachment: {},
     });
   },
 }));

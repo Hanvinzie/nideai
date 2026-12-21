@@ -1,6 +1,7 @@
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import {
   ApiErrorResponseSchema,
+  AttachmentUploadResponseSchema,
   BoardAgendaRequestSchema,
   BoardAgendaResponseSchema,
   BoardAgendasUpdateRequestSchema,
@@ -13,24 +14,37 @@ import {
   BoardVoteResponseSchema,
   BootstrapResponseSchema,
   CreateRoomRequestSchema,
+  DeleteRoomMemoryResponseSchema,
   DeleteRoomResponseSchema,
   GetMessagesQuerySchema,
   GetMessagesResponseSchema,
+  RoomMemoryResponseSchema,
   RoomSummarySchema,
+  SearchMessagesQuerySchema,
+  SearchMessagesResponseSchema,
+  ToggleReactionRequestSchema,
+  ToggleReactionResponseSchema,
+  UpdateRoomMemoryRequestSchema,
   UpdateRoomRequestSchema,
   createApiSuccessSchema,
 } from "@app/shared-contracts";
-import type { AppEnv } from "../../app.js";
+import { AppError, type AppEnv } from "../../app.js";
 import {
   getAuth,
   getOptionalAuth,
   optionalAuth,
   requireAuth,
 } from "../../middleware/auth.js";
+import { storeUploadedAttachment } from "../attachments/attachment.service.js";
 import { roomsService } from "./rooms.service.js";
 
 const RoomIdParamsSchema = z.object({
   roomId: z.string().uuid(),
+});
+
+const MessageIdParamsSchema = z.object({
+  roomId: z.string().uuid(),
+  messageId: z.string().uuid(),
 });
 
 const ResetRoomResponseSchema = z.object({
@@ -407,6 +421,126 @@ const runVoteRoute = createRoute({
   },
 });
 
+const searchMessagesRoute = createRoute({
+  method: "get",
+  path: "/v1/rooms/{roomId}/messages/search",
+  tags: ["Rooms"],
+  summary: "Search room messages by keyword and/or speaker",
+  middleware: [requireAuth] as const,
+  request: {
+    params: RoomIdParamsSchema,
+    query: SearchMessagesQuerySchema,
+  },
+  responses: {
+    200: {
+      description: "Matching messages (newest first)",
+      content: {
+        "application/json": {
+          schema: createApiSuccessSchema(SearchMessagesResponseSchema),
+        },
+      },
+    },
+  },
+});
+
+const getMemoryRoute = createRoute({
+  method: "get",
+  path: "/v1/rooms/{roomId}/memory",
+  tags: ["Rooms"],
+  summary: "Fetch room AI memory summary and user facts",
+  middleware: [requireAuth] as const,
+  request: {
+    params: RoomIdParamsSchema,
+  },
+  responses: {
+    200: {
+      description: "Room memory payload",
+      content: {
+        "application/json": {
+          schema: createApiSuccessSchema(RoomMemoryResponseSchema),
+        },
+      },
+    },
+  },
+});
+
+const updateMemoryRoute = createRoute({
+  method: "put",
+  path: "/v1/rooms/{roomId}/memory",
+  tags: ["Rooms"],
+  summary: "Update room AI memory summary and user facts",
+  middleware: [requireAuth] as const,
+  request: {
+    params: RoomIdParamsSchema,
+    body: {
+      content: {
+        "application/json": {
+          schema: UpdateRoomMemoryRequestSchema,
+        },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: "Updated room memory",
+      content: {
+        "application/json": {
+          schema: createApiSuccessSchema(RoomMemoryResponseSchema),
+        },
+      },
+    },
+  },
+});
+
+const deleteMemoryRoute = createRoute({
+  method: "delete",
+  path: "/v1/rooms/{roomId}/memory",
+  tags: ["Rooms"],
+  summary: "Clear room AI memory summary and facts",
+  middleware: [requireAuth] as const,
+  request: {
+    params: RoomIdParamsSchema,
+  },
+  responses: {
+    200: {
+      description: "Room memory cleared",
+      content: {
+        "application/json": {
+          schema: createApiSuccessSchema(DeleteRoomMemoryResponseSchema),
+        },
+      },
+    },
+  },
+});
+
+const toggleReactionRoute = createRoute({
+  method: "post",
+  path: "/v1/rooms/{roomId}/messages/{messageId}/reactions",
+  tags: ["Rooms"],
+  summary: "Toggle user emoji reaction on a message",
+  middleware: [requireAuth] as const,
+  request: {
+    params: MessageIdParamsSchema,
+    body: {
+      content: {
+        "application/json": {
+          schema: ToggleReactionRequestSchema,
+        },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: "Updated message reactions",
+      content: {
+        "application/json": {
+          schema: createApiSuccessSchema(ToggleReactionResponseSchema),
+        },
+      },
+    },
+  },
+});
+
 export function createRoomsRouter(
   defaultHook?: NonNullable<
     ConstructorParameters<typeof OpenAPIHono<AppEnv>>[0]
@@ -514,6 +648,85 @@ export function createRoomsRouter(
     const body = c.req.valid("json");
     const data = await roomsService.runBoardRoomVote(auth, roomId, body.topic);
     return c.json({ data }, 200);
+  });
+
+  router.openapi(searchMessagesRoute, async (c) => {
+    const auth = getAuth(c);
+    const { roomId } = c.req.valid("param");
+    const query = c.req.valid("query");
+    const data = await roomsService.searchRoomMessages(auth, roomId, query);
+    return c.json({ data }, 200);
+  });
+
+  router.openapi(getMemoryRoute, async (c) => {
+    const auth = getAuth(c);
+    const { roomId } = c.req.valid("param");
+    const data = await roomsService.getRoomMemory(auth, roomId);
+    return c.json({ data }, 200);
+  });
+
+  router.openapi(updateMemoryRoute, async (c) => {
+    const auth = getAuth(c);
+    const { roomId } = c.req.valid("param");
+    const body = c.req.valid("json");
+    const data = await roomsService.updateRoomMemory(auth, roomId, body);
+    return c.json({ data }, 200);
+  });
+
+  router.openapi(deleteMemoryRoute, async (c) => {
+    const auth = getAuth(c);
+    const { roomId } = c.req.valid("param");
+    const data = await roomsService.clearRoomMemory(auth, roomId);
+    return c.json({ data }, 200);
+  });
+
+  router.openapi(toggleReactionRoute, async (c) => {
+    const auth = getAuth(c);
+    const { roomId, messageId } = c.req.valid("param");
+    const body = c.req.valid("json");
+    const data = await roomsService.toggleUserReaction(
+      auth,
+      roomId,
+      messageId,
+      body.emoji,
+    );
+    return c.json({ data }, 200);
+  });
+
+  router.post("/v1/rooms/:roomId/attachments", requireAuth, async (c) => {
+    const auth = getAuth(c);
+    const roomId = c.req.param("roomId");
+    const parsedId = z.string().uuid().safeParse(roomId);
+    if (!parsedId.success) {
+      throw new AppError(400, "VALIDATION_ERROR", "roomId tidak valid");
+    }
+
+    await roomsService.assertCanUploadAttachment(auth, parsedId.data);
+
+    const body = await c.req.parseBody();
+    const rawFile = body["file"];
+    if (!(rawFile instanceof File)) {
+      throw new AppError(400, "BAD_REQUEST", "File lampiran tidak ditemukan");
+    }
+
+    const previewField = body["preview_data_url"];
+    const previewDataUrl =
+      typeof previewField === "string" ? previewField : null;
+
+    const arrayBuffer = await rawFile.arrayBuffer();
+    const attachment = await storeUploadedAttachment({
+      roomId: parsedId.data,
+      fileName: rawFile.name,
+      mimeType: rawFile.type,
+      buffer: Buffer.from(arrayBuffer),
+      previewDataUrl,
+    });
+
+    const payload = AttachmentUploadResponseSchema.parse({
+      attachment_id: attachment.id,
+      attachment,
+    });
+    return c.json({ data: payload }, 201);
   });
 
   return router;

@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import {
+  Brain,
   Briefcase,
   Check,
   ChevronRight,
@@ -25,6 +26,7 @@ type GroupInfoDrawerProps = {
   canDelete?: boolean;
   isManagingRoom?: boolean;
   onOpenMembers: () => void;
+  onOpenMemory?: () => void;
   onRenameRoom?: (name: string) => Promise<boolean>;
   onResetRoom?: () => Promise<boolean>;
   onDeleteRoom?: () => Promise<boolean>;
@@ -39,6 +41,7 @@ export function GroupInfoDrawer({
   canDelete = false,
   isManagingRoom = false,
   onOpenMembers,
+  onOpenMemory,
   onRenameRoom,
   onResetRoom,
   onDeleteRoom,
@@ -238,6 +241,31 @@ export function GroupInfoDrawer({
               <ChevronRight className="h-4 w-4 text-zinc-400" aria-hidden="true" />
             </div>
           </button>
+
+          {/* AI Memory Viewer / Editor (Tongkrongan) */}
+          {!isBoard && onOpenMemory && (
+            <button
+              type="button"
+              onClick={onOpenMemory}
+              className="flex w-full items-center justify-between gap-3 rounded-xl border border-emerald-500/25 bg-emerald-500/8 px-3.5 py-3 text-left transition-colors hover:bg-emerald-500/14 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:hover:bg-emerald-500/18"
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <Brain
+                  className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400"
+                  aria-hidden="true"
+                />
+                <div className="min-w-0">
+                  <span className="block truncate text-xs font-semibold text-zinc-800 dark:text-zinc-100">
+                    Memori AI
+                  </span>
+                  <span className="block truncate text-[10.5px] text-zinc-500 dark:text-zinc-400">
+                    Lihat & edit yang mereka ingat
+                  </span>
+                </div>
+              </div>
+              <ChevronRight className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            </button>
+          )}
 
           {/* Room Management Controls */}
           <div className="mt-auto space-y-2 border-t border-zinc-200 pt-4 dark:border-zinc-800">

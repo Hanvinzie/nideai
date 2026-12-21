@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ArrowLeft, Info, MapPin } from "lucide-react";
+import { ArrowLeft, Info, MapPin, Search } from "lucide-react";
 import type { AnySpeakerId, RoomType } from "@app/shared-contracts";
 import type { BoardMeetingPhase } from "@/types/chat";
 import { formatTypingSubtitle, type PersonaVisual } from "./persona-meta";
@@ -21,6 +21,7 @@ type ChatHeaderProps = {
   onBack: () => void;
   onOpenMembers: () => void;
   onOpenInfo: () => void;
+  onToggleSearch?: () => void;
 };
 
 function formatClockElapsed(ms: number): string {
@@ -47,6 +48,7 @@ export function ChatHeader({
   onBack,
   onOpenMembers,
   onOpenInfo,
+  onToggleSearch,
 }: ChatHeaderProps) {
   const isBoard = roomType === "board_meeting";
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -160,15 +162,29 @@ export function ChatHeader({
         </div>
       )}
 
-      <button
-        type="button"
-        onClick={onOpenInfo}
-        aria-label="Info grup"
-        title="Info grup"
-        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
-      >
-        <Info className="h-4 w-4" aria-hidden="true" />
-      </button>
+      <div className="flex shrink-0 items-center gap-0.5">
+        {onToggleSearch && (
+          <button
+            type="button"
+            onClick={onToggleSearch}
+            aria-label="Cari pesan"
+            title="Cari pesan (Ctrl+K)"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+          >
+            <Search className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={onOpenInfo}
+          aria-label="Info grup"
+          title="Info grup"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+        >
+          <Info className="h-4 w-4" aria-hidden="true" />
+        </button>
+      </div>
     </header>
   );
 }

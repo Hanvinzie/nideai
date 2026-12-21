@@ -13,6 +13,10 @@ import { AppError, type AppEnv } from "../../app.js";
 import { prisma } from "../../lib/prisma.js";
 import { redis } from "../../lib/redis.js";
 import {
+  getStoredAttachment,
+  toMultimodalPart,
+} from "../attachments/attachment.service.js";
+import {
   appendBoardMessage,
   detectModeratorTimerCommand,
   hydrateBoardRoomFromDb,
@@ -240,10 +244,23 @@ export function registerWsGateway(
           if (clientEvent.type === "message.send") {
             const {
               client_msg_id: clientMsgId,
-              text,
+              text: rawText,
               reply_to_message_id: requestedReplyId,
+              attachment_id: requestedAttachmentId,
               timezone,
             } = clientEvent.payload;
+
+            const storedAttachment = requestedAttachmentId
+              ? await getStoredAttachment(session.roomId, requestedAttachmentId)
+              : null;
+            const multimodalPart = toMultimodalPart(storedAttachment);
+            const fallbackLabel = storedAttachment
+              ? `[Lampiran: ${storedAttachment.meta.file_name}]`
+              : "";
+            const text = rawText.trim() || fallbackLabel;
+            if (!text) {
+              return;
+            }
 
             let validReplyToMessageId: string | null = null;
             if (requestedReplyId) {
@@ -253,6 +270,11 @@ export function registerWsGateway(
               });
               validReplyToMessageId = target ? target.id : null;
             }
+
+            const messageMetadata: Record<string, unknown> = {
+              client_msg_id: clientMsgId,
+              ...(storedAttachment ? { attachment: storedAttachment.meta } : {}),
+            };
 
             if (session.roomType === "board_meeting") {
               // Automatic Chairman veto: immediately abort any ongoing AI discussion
@@ -268,9 +290,7 @@ export function registerWsGateway(
                   displayBubbles: [text.slice(0, 280)] as Prisma.InputJsonValue,
                   canonicalText: text,
                   reactions: [] as Prisma.InputJsonValue,
-                  metadata: {
-                    client_msg_id: clientMsgId,
-                  } as Prisma.InputJsonValue,
+                  metadata: messageMetadata as Prisma.InputJsonValue,
                 },
               });
 
@@ -307,7 +327,9 @@ export function registerWsGateway(
                 detectModeratorTimerCommand(text) !== null ||
                 !isChairmanConcludingMessage(text)
               ) {
-                void runBoardCycle(session.roomId);
+                void runBoardCycle(session.roomId, {
+                  attachment: multimodalPart,
+                });
               }
               return;
             }
@@ -334,9 +356,7 @@ export function registerWsGateway(
                 displayBubbles: [text] as Prisma.InputJsonValue,
                 canonicalText: text,
                 reactions: [] as Prisma.InputJsonValue,
-                metadata: {
-                  client_msg_id: clientMsgId,
-                } as Prisma.InputJsonValue,
+                metadata: messageMetadata as Prisma.InputJsonValue,
               },
             });
 
@@ -361,6 +381,7 @@ export function registerWsGateway(
               userMessageId: userMessage.id,
               userText: text,
               replyToMessageId: validReplyToMessageId,
+              attachment: multimodalPart,
               timezone,
               emit: (serverEvent) => {
                 broadcastToRoom(session.roomId, serverEvent);

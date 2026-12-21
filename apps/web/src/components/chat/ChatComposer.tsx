@@ -6,11 +6,30 @@ import {
   useMemo,
   useRef,
   useState,
+  type ClipboardEvent,
+  type DragEvent,
   type FormEvent,
   type KeyboardEvent,
 } from "react";
-import { Loader2, MapPin, MapPinOff, OctagonX, Send, X } from "lucide-react";
-import type { RoomType } from "@app/shared-contracts";
+import {
+  FileText,
+  Loader2,
+  MapPin,
+  MapPinOff,
+  Mic,
+  MicOff,
+  OctagonX,
+  Paperclip,
+  Send,
+  X,
+} from "lucide-react";
+import type { MessageAttachment, RoomType } from "@app/shared-contracts";
+import { useVoiceInput } from "@/hooks/useVoiceInput";
+import {
+  ACCEPTED_ATTACHMENT_TYPES,
+  formatFileSize,
+  prepareAttachmentFile,
+} from "@/lib/attachment-utils";
 import type { ChatMessageItem } from "@/stores/chat.store";
 import { truncateQuote, type PersonaVisual } from "./persona-meta";
 
@@ -26,8 +45,13 @@ type ChatComposerProps = {
   currentUserName: string;
   locationEnabled: boolean;
   isSyncingLocation: boolean;
+  isUploadingAttachment?: boolean;
   isKeyboardOpen?: boolean;
-  onSend: (text: string) => void;
+  onSend: (text: string, attachment?: MessageAttachment | null) => void;
+  onUploadAttachment?: (
+    file: File,
+    previewDataUrl?: string | null,
+  ) => Promise<MessageAttachment | null>;
   onStopBoard?: () => void;
   onCancelReply: () => void;
   onToggleLocation: () => void;
@@ -66,18 +90,40 @@ export function ChatComposer({
   currentUserName,
   locationEnabled,
   isSyncingLocation,
+  isUploadingAttachment = false,
   isKeyboardOpen = false,
   onSend,
+  onUploadAttachment,
   onStopBoard,
   onCancelReply,
   onToggleLocation,
   onInputFocus,
 }: ChatComposerProps) {
   const [draft, setDraft] = useState("");
+  const [interimVoice, setInterimVoice] = useState("");
+  const [pendingAttachment, setPendingAttachment] =
+    useState<MessageAttachment | null>(null);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
   const [cursorPos, setCursorPos] = useState(0);
   const [mentionIndex, setMentionIndex] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const isCoarsePointerRef = useRef(false);
+
+  const voice = useVoiceInput({
+    lang: "id-ID",
+    onFinalTranscript: (chunk) => {
+      setDraft((prev) => {
+        const next = prev.trim() ? `${prev.trimEnd()} ${chunk}` : chunk;
+        setCursorPos(next.length);
+        return next;
+      });
+    },
+    onInterimTranscript: (text) => {
+      setInterimVoice(text);
+    },
+  });
 
   useEffect(() => {
     if (typeof window === "undefined" || !window.matchMedia) return;
@@ -149,11 +195,84 @@ export function ChatComposer({
     [activeMention, draft, cursorPos],
   );
 
+  useEffect(() => {
+    if (!localError) return;
+    const timer = setTimeout(() => setLocalError(null), 4000);
+    return () => clearTimeout(timer);
+  }, [localError]);
+
+  const handleSelectedFile = useCallback(
+    async (rawFile: File) => {
+      if (!onUploadAttachment || disabled) return;
+      setLocalError(null);
+      const prepared = await prepareAttachmentFile(rawFile);
+      if (prepared.error) {
+        setLocalError(prepared.error);
+        return;
+      }
+      const uploaded = await onUploadAttachment(
+        prepared.file,
+        prepared.previewDataUrl,
+      );
+      if (uploaded) {
+        setPendingAttachment(uploaded);
+      }
+    },
+    [onUploadAttachment, disabled],
+  );
+
+  const handlePaste = useCallback(
+    (event: ClipboardEvent<HTMLTextAreaElement>) => {
+      if (!onUploadAttachment) return;
+      const items = event.clipboardData?.items;
+      if (!items) return;
+      for (let i = 0; i < items.length; i += 1) {
+        const item = items[i];
+        if (item && item.kind === "file" && item.type.startsWith("image/")) {
+          const file = item.getAsFile();
+          if (file) {
+            event.preventDefault();
+            void handleSelectedFile(file);
+            return;
+          }
+        }
+      }
+    },
+    [onUploadAttachment, handleSelectedFile],
+  );
+
+  const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
+    if (!onUploadAttachment) return;
+    event.preventDefault();
+    setIsDragging(true);
+  };
+
+  const handleDragLeave = () => {
+    setIsDragging(false);
+  };
+
+  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+    if (!onUploadAttachment) return;
+    event.preventDefault();
+    setIsDragging(false);
+    const file = event.dataTransfer?.files?.[0];
+    if (file) {
+      void handleSelectedFile(file);
+    }
+  };
+
   const submitMessage = useCallback(() => {
     const trimmed = draft.trim();
-    if (!trimmed || disabled) return;
-    onSend(trimmed);
+    if ((!trimmed && !pendingAttachment) || disabled || isUploadingAttachment) {
+      return;
+    }
+    if (voice.isListening) {
+      voice.abort();
+    }
+    onSend(trimmed, pendingAttachment);
     setDraft("");
+    setInterimVoice("");
+    setPendingAttachment(null);
     setCursorPos(0);
     requestAnimationFrame(() => {
       const el = textareaRef.current;
@@ -162,7 +281,14 @@ export function ChatComposer({
         el.focus();
       }
     });
-  }, [draft, disabled, onSend]);
+  }, [
+    draft,
+    pendingAttachment,
+    disabled,
+    isUploadingAttachment,
+    onSend,
+    voice,
+  ]);
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -225,16 +351,131 @@ export function ChatComposer({
       : personaMap.get(replyTarget.sender_id)?.accentColor ?? "#5B8CE0"
     : "#1E9E77";
 
-  const canSend = draft.trim().length > 0 && !disabled;
+  const canSend =
+    (draft.trim().length > 0 || Boolean(pendingAttachment)) &&
+    !disabled &&
+    !isUploadingAttachment;
 
   return (
     <div
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
       className={`pointer-events-none absolute inset-x-0 bottom-0 z-30 w-full min-w-0 bg-gradient-to-t from-zinc-50/95 via-zinc-50/70 to-transparent px-1.5 pt-8 sm:px-2 md:px-2.5 dark:from-zinc-950/95 dark:via-zinc-950/70 ${
         isKeyboardOpen
           ? "pb-2"
           : "pb-[max(0.65rem,env(safe-area-inset-bottom))]"
       }`}
     >
+      {/* Hidden file picker */}
+      {onUploadAttachment && (
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept={ACCEPTED_ATTACHMENT_TYPES}
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (file) {
+              void handleSelectedFile(file);
+            }
+          }}
+        />
+      )}
+
+      {/* Drag & drop hint */}
+      {isDragging && (
+        <div className="pointer-events-none mb-2 flex items-center justify-center rounded-2xl border-2 border-dashed border-emerald-500 bg-emerald-500/12 px-4 py-3 text-xs font-semibold text-emerald-700 backdrop-blur-md dark:text-emerald-300">
+          Lepaskan gambar atau dokumen untuk dilampirkan
+        </div>
+      )}
+
+      {/* Inline upload / mic error pill */}
+      {(localError || voice.error) && (
+        <div className="pointer-events-auto animate-quote-bar-in mb-2 flex items-center justify-between gap-2 rounded-xl border border-red-500/25 bg-red-500/12 px-3 py-1.5 text-[11.5px] font-medium text-red-700 backdrop-blur-md dark:text-red-300">
+          <span className="truncate">{localError ?? voice.error}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setLocalError(null);
+              voice.clearError();
+            }}
+            aria-label="Tutup peringatan"
+            className="shrink-0 rounded-full p-0.5 hover:bg-red-500/15"
+          >
+            <X className="h-3 w-3" />
+          </button>
+        </div>
+      )}
+
+      {/* Live voice dictation indicator */}
+      {voice.isListening && (
+        <div className="pointer-events-auto animate-quote-bar-in mb-2 flex items-center justify-between gap-2 rounded-2xl border border-rose-500/30 bg-white/92 px-3 py-2 text-xs shadow-sm backdrop-blur-md dark:bg-zinc-900/90">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-rose-500" />
+            <span className="truncate font-medium text-zinc-700 dark:text-zinc-200">
+              {interimVoice ? interimVoice : "Mendengarkan suara (Indonesia)..."}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={voice.stop}
+            className="shrink-0 rounded-full bg-rose-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-rose-600 hover:bg-rose-500/25 dark:text-rose-300"
+          >
+            Selesai
+          </button>
+        </div>
+      )}
+
+      {/* Pending attachment preview pill */}
+      {(pendingAttachment || isUploadingAttachment) && (
+        <div className="pointer-events-auto animate-quote-bar-in mb-2 flex items-center justify-between gap-2 rounded-2xl border border-black/10 bg-white/90 px-3 py-2 shadow-sm backdrop-blur-md dark:border-white/10 dark:bg-zinc-900/88">
+          <div className="flex min-w-0 items-center gap-2.5">
+            {isUploadingAttachment ? (
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-zinc-100 dark:bg-zinc-800">
+                <Loader2 className="h-4 w-4 animate-spin text-emerald-500" />
+              </div>
+            ) : pendingAttachment?.kind === "image" &&
+              pendingAttachment.preview_data_url ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={pendingAttachment.preview_data_url}
+                alt={pendingAttachment.file_name}
+                className="h-10 w-10 shrink-0 rounded-lg object-cover"
+              />
+            ) : (
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-indigo-500/15 text-indigo-600 dark:text-indigo-400">
+                <FileText className="h-4 w-4" />
+              </div>
+            )}
+            <div className="min-w-0">
+              <p className="truncate text-xs font-semibold text-zinc-800 dark:text-zinc-100">
+                {isUploadingAttachment
+                  ? "Mengunggah lampiran..."
+                  : pendingAttachment?.file_name}
+              </p>
+              {pendingAttachment && !isUploadingAttachment && (
+                <p className="text-[10.5px] text-zinc-500 dark:text-zinc-400">
+                  {pendingAttachment.kind === "image" ? "Gambar" : "Dokumen"} ·{" "}
+                  {formatFileSize(pendingAttachment.size_bytes)}
+                </p>
+              )}
+            </div>
+          </div>
+
+          {!isUploadingAttachment && pendingAttachment && (
+            <button
+              type="button"
+              onClick={() => setPendingAttachment(null)}
+              aria-label="Hapus lampiran"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-zinc-500 hover:bg-black/5 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-white/10 dark:hover:text-zinc-100"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+      )}
       {/* Floating @mention autocomplete popover */}
       {filteredMentions.length > 0 && activeMention && (
         <div
@@ -370,7 +611,24 @@ export function ChatComposer({
         )}
 
         {/* Floating chat input capsule */}
-        <div className="flex min-h-[44px] min-w-0 flex-1 items-end rounded-[24px] border border-zinc-200/90 bg-white/92 px-4 py-2.5 shadow-sm backdrop-blur-md transition-colors focus-within:border-emerald-500/60 dark:border-zinc-700/80 dark:bg-zinc-900/90 dark:focus-within:border-emerald-400/50">
+        <div className="flex min-h-[44px] min-w-0 flex-1 items-end gap-1.5 rounded-[24px] border border-zinc-200/90 bg-white/92 py-1.5 pr-2 pl-3 shadow-sm backdrop-blur-md transition-colors focus-within:border-emerald-500/60 dark:border-zinc-700/80 dark:bg-zinc-900/90 dark:focus-within:border-emerald-400/50">
+          {onUploadAttachment && (
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={disabled || isUploadingAttachment}
+              aria-label="Lampirkan gambar atau dokumen"
+              title="Lampirkan gambar / PDF / TXT"
+              className="mb-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-45 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+            >
+              {isUploadingAttachment ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Paperclip className="h-4 w-4" aria-hidden="true" />
+              )}
+            </button>
+          )}
+
           <textarea
             ref={textareaRef}
             rows={1}
@@ -386,6 +644,7 @@ export function ChatComposer({
               setCursorPos(e.currentTarget.selectionStart ?? draft.length);
             }}
             onKeyDown={handleKeyDown}
+            onPaste={handlePaste}
             onFocus={onInputFocus}
             placeholder={
               roomType === "board_meeting"
@@ -394,8 +653,36 @@ export function ChatComposer({
             }
             disabled={disabled}
             enterKeyHint="enter"
-            className="max-h-[120px] w-full min-w-0 resize-none bg-transparent text-base leading-5 text-zinc-900 placeholder:text-zinc-500 focus:outline-none disabled:opacity-50 lg:text-sm dark:text-zinc-100 dark:placeholder:text-zinc-400"
+            className="mb-1.5 max-h-[120px] w-full min-w-0 resize-none bg-transparent text-base leading-5 text-zinc-900 placeholder:text-zinc-500 focus:outline-none disabled:opacity-50 lg:text-sm dark:text-zinc-100 dark:placeholder:text-zinc-400"
           />
+
+          {voice.isSupported && (
+            <button
+              type="button"
+              onClick={voice.toggle}
+              disabled={disabled}
+              aria-pressed={voice.isListening}
+              aria-label={
+                voice.isListening ? "Hentikan dikte suara" : "Dikte suara (Mic)"
+              }
+              title={
+                voice.isListening
+                  ? "Berhenti mendengarkan"
+                  : "Bicara untuk mengetik (Indonesia)"
+              }
+              className={`mb-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-45 ${
+                voice.isListening
+                  ? "animate-pulse bg-rose-500 text-white"
+                  : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+              }`}
+            >
+              {voice.isListening ? (
+                <MicOff className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Mic className="h-4 w-4" aria-hidden="true" />
+              )}
+            </button>
+          )}
         </div>
 
         {/* Floating send pill */}

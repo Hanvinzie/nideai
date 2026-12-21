@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { PlaceCardSchema } from "./chat.schema.js";
+import { PlaceCardSchema, ReactionSpeakerSchema } from "./chat.schema.js";
 import {
   AnySpeakerIdSchema,
   BoardMeetingPhaseSchema,
@@ -20,12 +20,25 @@ export const WsPingEventSchema = z.object({
 });
 export type WsPingEvent = z.infer<typeof WsPingEventSchema>;
 
-export const WsMessageSendPayloadSchema = z.object({
-  client_msg_id: z.string().min(1).max(128),
-  text: z.string().trim().min(1).max(2000),
-  reply_to_message_id: z.string().uuid().nullable(),
-  timezone: z.string().trim().min(1).max(64).optional(),
-});
+export const WsMessageSendPayloadSchema = z
+  .object({
+    client_msg_id: z.string().min(1).max(128),
+    text: z.string().trim().max(2000).default(""),
+    reply_to_message_id: z.string().uuid().nullable(),
+    attachment_id: z.string().min(1).max(128).nullable().optional(),
+    timezone: z.string().trim().min(1).max(64).optional(),
+  })
+  .superRefine((val, ctx) => {
+    const hasText = val.text.trim().length > 0;
+    const hasAttachment = Boolean(val.attachment_id?.trim());
+    if (!hasText && !hasAttachment) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["text"],
+        message: "Pesan atau lampiran wajib diisi",
+      });
+    }
+  });
 export type WsMessageSendPayload = z.infer<typeof WsMessageSendPayloadSchema>;
 
 export const WsMessageSendEventSchema = z.object({
@@ -106,8 +119,9 @@ export type WsMessageBubbleEvent = z.infer<typeof WsMessageBubbleEventSchema>;
 export const WsMessageReactionPayloadSchema = z.object({
   wave_id: z.string().min(1),
   target_message_id: z.string().uuid(),
-  speaker_id: PersonaIdSchema,
+  speaker_id: ReactionSpeakerSchema,
   emoji: z.string().min(1).max(8),
+  action: z.enum(["add", "remove"]).optional().default("add"),
 });
 export type WsMessageReactionPayload = z.infer<
   typeof WsMessageReactionPayloadSchema

@@ -1,7 +1,9 @@
-import type { Message as PrismaMessage, PrismaClient } from "@prisma/client";
+import { Prisma, type Message as PrismaMessage, type PrismaClient } from "@prisma/client";
 import type { Redis } from "ioredis";
 import {
   BoardVoteCardSchema,
+  MemoryFactsSchema,
+  MessageAttachmentSchema,
   PlaceCardSchema,
   ReactionSpeakerSchema,
   type AuthMode,
@@ -14,13 +16,20 @@ import {
   type BoardVoteCard,
   type BoardVoteResponse,
   type BootstrapResponse,
+  type DeleteRoomMemoryResponse,
   type DeleteRoomResponse,
   type GetMessagesResponse,
+  type MemoryFacts,
   type Message,
+  type MessageAttachment,
   type PlaceCard,
   type Reaction,
+  type RoomMemoryResponse,
   type RoomSummary,
   type RoomType,
+  type SearchMessagesResponse,
+  type ToggleReactionResponse,
+  type UpdateRoomMemoryRequest,
 } from "@app/shared-contracts";
 import { AppError } from "../../app.js";
 import { env, type Env } from "../../config/env.js";
@@ -105,6 +114,53 @@ function parseVoteCard(metadata: unknown): BoardVoteCard | null {
   return parsed.success ? parsed.data : null;
 }
 
+function parseAttachment(metadata: unknown): MessageAttachment | null {
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) {
+    return null;
+  }
+  const candidate = (metadata as Record<string, unknown>).attachment;
+  if (!candidate) {
+    return null;
+  }
+  const parsed = MessageAttachmentSchema.safeParse(candidate);
+  return parsed.success ? parsed.data : null;
+}
+
+export function normalizeMemoryFacts(raw: unknown): MemoryFacts {
+  const empty: MemoryFacts = {
+    preferences: [],
+    recent_concerns: [],
+    personal_notes: [],
+    timeline_events: [],
+  };
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return empty;
+  }
+  const record = raw as Record<string, unknown>;
+  const cleanList = (value: unknown): string[] => {
+    if (!Array.isArray(value)) return [];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const item of value) {
+      if (typeof item !== "string") continue;
+      const trimmed = item.trim().slice(0, 200);
+      if (!trimmed) continue;
+      const key = trimmed.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(trimmed);
+      if (out.length >= 20) break;
+    }
+    return out;
+  };
+  return MemoryFactsSchema.parse({
+    preferences: cleanList(record.preferences),
+    recent_concerns: cleanList(record.recent_concerns),
+    personal_notes: cleanList(record.personal_notes),
+    timeline_events: cleanList(record.timeline_events),
+  });
+}
+
 function parseReactions(raw: unknown): Reaction[] {
   if (!Array.isArray(raw)) {
     return [];
@@ -144,6 +200,7 @@ function toMessageDto(record: PrismaMessage): Message {
     canonical_text: record.canonicalText,
     place_card: parsePlaceCard(record.metadata),
     vote_card: parseVoteCard(record.metadata),
+    attachment: parseAttachment(record.metadata),
     reactions: parseReactions(record.reactions),
     created_at: record.createdAt.toISOString(),
   };
@@ -754,11 +811,206 @@ export function createRoomsService(
     };
   }
 
+  async function getRoomMemory(
+    auth: AuthContext,
+    roomId: string,
+  ): Promise<RoomMemoryResponse> {
+    const room = await assertRoomOwnership(auth, roomId);
+    const record = await prisma.memorySummary.findUnique({
+      where: { roomId: room.id },
+      select: {
+        summaryText: true,
+        userFactsJson: true,
+        updatedAt: true,
+      },
+    });
+    return {
+      room_id: room.id,
+      summary_text: record?.summaryText ?? "",
+      user_facts: normalizeMemoryFacts(record?.userFactsJson),
+      updated_at: record ? record.updatedAt.toISOString() : null,
+    };
+  }
+
+  async function updateRoomMemory(
+    auth: AuthContext,
+    roomId: string,
+    payload: UpdateRoomMemoryRequest,
+  ): Promise<RoomMemoryResponse> {
+    const room = await assertRoomOwnership(auth, roomId);
+    const normalizedFacts = normalizeMemoryFacts(payload.user_facts);
+    const summaryText = payload.summary_text.trim().slice(0, 4000);
+
+    const existing = await prisma.memorySummary.findUnique({
+      where: { roomId: room.id },
+      select: { coveredUntilMsgId: true },
+    });
+
+    const saved = await prisma.memorySummary.upsert({
+      where: { roomId: room.id },
+      update: {
+        summaryText,
+        userFactsJson: normalizedFacts as Prisma.InputJsonValue,
+        coveredUntilMsgId: existing?.coveredUntilMsgId ?? null,
+      },
+      create: {
+        roomId: room.id,
+        summaryText,
+        userFactsJson: normalizedFacts as Prisma.InputJsonValue,
+      },
+      select: {
+        summaryText: true,
+        userFactsJson: true,
+        updatedAt: true,
+      },
+    });
+
+    return {
+      room_id: room.id,
+      summary_text: saved.summaryText,
+      user_facts: normalizeMemoryFacts(saved.userFactsJson),
+      updated_at: saved.updatedAt.toISOString(),
+    };
+  }
+
+  async function clearRoomMemory(
+    auth: AuthContext,
+    roomId: string,
+  ): Promise<DeleteRoomMemoryResponse> {
+    const room = await assertRoomOwnership(auth, roomId);
+    await prisma.memorySummary.deleteMany({
+      where: { roomId: room.id },
+    });
+    return {
+      cleared: true,
+      room_id: room.id,
+    };
+  }
+
+  async function toggleUserReaction(
+    auth: AuthContext,
+    roomId: string,
+    messageId: string,
+    rawEmoji: string,
+  ): Promise<ToggleReactionResponse> {
+    const room = await assertRoomOwnership(auth, roomId);
+    const emoji = rawEmoji.trim().slice(0, 8);
+    if (!emoji) {
+      throw new AppError(400, "VALIDATION_ERROR", "Emoji wajib diisi");
+    }
+
+    const message = await prisma.message.findFirst({
+      where: { id: messageId, roomId: room.id },
+      select: { id: true, reactions: true },
+    });
+    if (!message) {
+      throw new AppError(404, "NOT_FOUND", "Pesan tidak ditemukan");
+    }
+
+    const current = parseReactions(message.reactions);
+    const existingIdx = current.findIndex(
+      (r) => r.speaker_id === "user" && r.emoji === emoji,
+    );
+
+    let action: "add" | "remove";
+    let nextReactions: Reaction[];
+    if (existingIdx >= 0) {
+      action = "remove";
+      nextReactions = current.filter((_, idx) => idx !== existingIdx);
+    } else {
+      action = "add";
+      nextReactions = [
+        ...current,
+        {
+          emoji,
+          speaker_id: "user",
+          created_at: new Date().toISOString(),
+        },
+      ];
+    }
+
+    await prisma.message.update({
+      where: { id: message.id },
+      data: {
+        reactions: nextReactions as unknown as Prisma.InputJsonValue,
+      },
+    });
+
+    broadcastToRoom(room.id, {
+      type: "message.reaction",
+      payload: {
+        wave_id: `user_react_${room.id}`,
+        target_message_id: message.id,
+        speaker_id: "user",
+        emoji,
+        action,
+      },
+    });
+
+    return {
+      room_id: room.id,
+      message_id: message.id,
+      emoji,
+      action,
+      reactions: nextReactions,
+    };
+  }
+
+  async function searchRoomMessages(
+    auth: AuthContext,
+    roomId: string,
+    params: { q?: string; sender_id?: string; limit: number },
+  ): Promise<SearchMessagesResponse> {
+    const room = await assertRoomOwnership(auth, roomId);
+    const q = params.q?.trim() ?? "";
+    const senderFilter = params.sender_id?.trim() ?? "";
+    const limit = Math.min(Math.max(params.limit, 1), 50);
+
+    if (!q && !senderFilter) {
+      return { messages: [] };
+    }
+
+    const whereClause: Prisma.MessageWhereInput = {
+      roomId: room.id,
+      ...(q
+        ? {
+            canonicalText: {
+              contains: q,
+              mode: "insensitive",
+            },
+          }
+        : {}),
+      ...(senderFilter
+        ? senderFilter === "user" || senderFilter === "chairman"
+          ? { senderType: "user" }
+          : { senderType: "ai", senderId: senderFilter }
+        : { senderType: { in: ["user", "ai"] } }),
+    };
+
+    const rows = await prisma.message.findMany({
+      where: whereClause,
+      orderBy: [{ createdAt: "desc" }],
+      take: limit,
+    });
+
+    return {
+      messages: rows.map(toMessageDto),
+    };
+  }
+
+  async function assertCanUploadAttachment(
+    auth: AuthContext,
+    roomId: string,
+  ): Promise<void> {
+    await assertRoomOwnership(auth, roomId);
+  }
+
   return {
     ensureDefaultRoom,
     ensureDefaultRooms,
     getBootstrap,
     getRoomMessages,
+    searchRoomMessages,
     resetRoom,
     createBoardRoom,
     updateRoomTitle,
@@ -770,6 +1022,11 @@ export function createRoomsService(
     stopBoardRoom,
     generateRoomMinutes,
     listRoomMinutes,
+    getRoomMemory,
+    updateRoomMemory,
+    clearRoomMemory,
+    toggleUserReaction,
+    assertCanUploadAttachment,
   };
 }
 

@@ -14,6 +14,8 @@ export type PromptHistoryMessage = {
   canonical_text: string;
   reply_to_message_id: string | null;
   place_name?: string | null;
+  user_reactions?: string[];
+  attachment_name?: string | null;
   created_at: Date;
 };
 
@@ -354,6 +356,13 @@ function formatHistorySection(
       ? ` (reply ke msg:${msg.reply_to_message_id.slice(0, 8)})`
       : "";
     const placeSuffix = msg.place_name ? ` [PlaceCard: ${msg.place_name}]` : "";
+    const attachmentSuffix = msg.attachment_name
+      ? ` [Lampiran: ${msg.attachment_name}]`
+      : "";
+    const userReactionSuffix =
+      msg.user_reactions && msg.user_reactions.length > 0
+        ? ` [User reacted: ${msg.user_reactions.join(" ")}]`
+        : "";
     const displayText =
       idx < fullTailStartIdx
         ? truncateContextMessageText(msg.canonical_text, maxCharsPerMsg)
@@ -367,7 +376,7 @@ function formatHistorySection(
       ? `[msg:${msg.id.slice(0, 8)} | ${timeLabel}]`
       : `[msg:${msg.id.slice(0, 8)}]`;
     lines.push(
-      `${metaTag} ${senderLabel}${replySuffix}: ${displayText}${placeSuffix}`,
+      `${metaTag} ${senderLabel}${replySuffix}: ${displayText}${attachmentSuffix}${placeSuffix}${userReactionSuffix}`,
     );
   });
   return lines.join("\n");

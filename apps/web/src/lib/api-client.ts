@@ -173,9 +173,11 @@ export async function apiRequest<T>(
 ): Promise<T> {
   const { body, headers: customHeaders, skipAuthRefresh = false, ...rest } = options;
 
+  const isFormData = typeof FormData !== "undefined" && body instanceof FormData;
+
   const buildHeaders = (token: string | null): Headers => {
     const headers = new Headers(customHeaders);
-    if (body !== undefined && !headers.has("Content-Type")) {
+    if (body !== undefined && !isFormData && !headers.has("Content-Type")) {
       headers.set("Content-Type", "application/json");
     }
     if (token && !headers.has("Authorization")) {
@@ -191,7 +193,9 @@ export async function apiRequest<T>(
   const requestInit: RequestInit = {
     ...rest,
     headers: buildHeaders(authBridge.getAccessToken()),
-    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    ...(body !== undefined
+      ? { body: isFormData ? (body as FormData) : JSON.stringify(body) }
+      : {}),
   };
 
   let response = await fetchWithTimeout(url, requestInit);
@@ -233,12 +237,28 @@ export function apiPost<T>(
   return apiRequest<T>(path, { ...options, method: "POST", body });
 }
 
+export function apiPut<T>(
+  path: string,
+  body?: unknown,
+  options?: Omit<ApiRequestOptions, "method" | "body">,
+): Promise<T> {
+  return apiRequest<T>(path, { ...options, method: "PUT", body });
+}
+
 export function apiPatch<T>(
   path: string,
   body?: unknown,
   options?: Omit<ApiRequestOptions, "method" | "body">,
 ): Promise<T> {
   return apiRequest<T>(path, { ...options, method: "PATCH", body });
+}
+
+export function apiUploadForm<T>(
+  path: string,
+  formData: FormData,
+  options?: Omit<ApiRequestOptions, "method" | "body">,
+): Promise<T> {
+  return apiRequest<T>(path, { ...options, method: "POST", body: formData });
 }
 
 export function apiDelete<T>(

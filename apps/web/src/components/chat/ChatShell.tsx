@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ShieldCheck, WifiOff, X } from "lucide-react";
+import type { Message, MessageAttachment } from "@app/shared-contracts";
 import { useMobileViewport } from "@/hooks/useMobileViewport";
 import { useAuthStore } from "@/stores/auth.store";
 import { useChatStore } from "@/stores/chat.store";
@@ -10,12 +11,15 @@ import { BoardControlBar } from "./BoardControlBar";
 import { BoardMinutesModal } from "./BoardMinutesModal";
 import { ChatComposer } from "./ChatComposer";
 import { ChatHeader } from "./ChatHeader";
+import { ChatSearchBar } from "./ChatSearchBar";
 import { CreateBoardRoomModal } from "./CreateBoardRoomModal";
 import { GroupInfoDrawer } from "./GroupInfoDrawer";
 import { GroupMembersDrawer } from "./GroupMembersDrawer";
+import { MemoryEditorModal } from "./MemoryEditorModal";
 import { MessageList } from "./MessageList";
 import {
   BOARD_PERSONA_VISUALS,
+  formatClockTime,
   getPersonaVisualMap,
   resolvePersonaVisuals,
 } from "./persona-meta";
@@ -52,12 +56,22 @@ export function ChatShell() {
     isManagingRoom,
     minutesArchive,
     isLoadingMinutesArchive,
+    roomMemory,
+    isLoadingMemory,
+    isSavingMemory,
+    isUploadingAttachment,
     error: chatError,
     initRooms,
     selectRoom,
     disconnectAllRooms,
     loadMoreMessages,
     sendMessage,
+    uploadAttachment,
+    toggleReaction,
+    searchMessages,
+    loadRoomMemory,
+    updateRoomMemory,
+    clearRoomMemory,
     createBoardRoom,
     renameRoom,
     deleteRoom,
@@ -79,6 +93,10 @@ export function ChatShell() {
   >(null);
   const [minutesModalOpen, setMinutesModalOpen] = useState(false);
   const [createRoomModalOpen, setCreateRoomModalOpen] = useState(false);
+  const [memoryModalOpen, setMemoryModalOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [externalJumpId, setExternalJumpId] = useState<string | null>(null);
+  const [searchPreviewMsg, setSearchPreviewMsg] = useState<Message | null>(null);
   const [geoNotice, setGeoNotice] = useState<string | null>(null);
   const [hasConnectedOnce, setHasConnectedOnce] = useState(false);
   const [composerFocusTick, setComposerFocusTick] = useState(0);
@@ -225,12 +243,30 @@ export function ChatShell() {
   }, [locationEnabled, clearLocation, syncLocation]);
 
   const handleSend = useCallback(
-    (text: string) => {
+    (text: string, attachment?: MessageAttachment | null) => {
       if (!user || !activeRoomId) return;
-      sendMessage(activeRoomId, text, user.id);
+      sendMessage(activeRoomId, text, user.id, attachment ?? null);
     },
     [sendMessage, user, activeRoomId],
   );
+
+  useEffect(() => {
+    setSearchOpen(false);
+    setExternalJumpId(null);
+    setSearchPreviewMsg(null);
+  }, [activeRoomId]);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        if (!activeRoomId) return;
+        event.preventDefault();
+        setSearchOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [activeRoomId]);
 
   const handleLoadMore = useCallback(async () => {
     if (!activeRoomId) return;
@@ -262,6 +298,32 @@ export function ChatShell() {
     if (!activeRoomId) return Promise.resolve([]);
     return loadMinutesArchive(activeRoomId);
   }, [activeRoomId, loadMinutesArchive]);
+
+  const handleLoadActiveMemory = useCallback(() => {
+    if (!activeRoomId) return Promise.resolve(null);
+    return loadRoomMemory(activeRoomId);
+  }, [activeRoomId, loadRoomMemory]);
+
+  const handleSearchActiveRoom = useCallback(
+    (query: string, senderId?: string) => {
+      if (!activeRoomId) return Promise.resolve([]);
+      return searchMessages(activeRoomId, query, senderId);
+    },
+    [activeRoomId, searchMessages],
+  );
+
+  const handleJumpFromSearch = useCallback(
+    (msg: Message) => {
+      const existsInDom = Boolean(document.getElementById(`msg-${msg.id}`));
+      if (existsInDom) {
+        setSearchOpen(false);
+        setExternalJumpId(msg.id);
+      } else {
+        setSearchPreviewMsg(msg);
+      }
+    },
+    [],
+  );
 
   const showConnectionBanner =
     Boolean(activeRoomId) &&
@@ -320,6 +382,17 @@ export function ChatShell() {
               onBack={() => selectRoom(null)}
               onOpenMembers={handleOpenMembers}
               onOpenInfo={handleOpenInfo}
+              onToggleSearch={() => setSearchOpen((prev) => !prev)}
+            />
+
+            <ChatSearchBar
+              open={searchOpen}
+              personas={activePersonas}
+              personaMap={personaMap}
+              currentUserName={currentUserName}
+              onClose={() => setSearchOpen(false)}
+              onSearch={handleSearchActiveRoom}
+              onJumpToMessage={handleJumpFromSearch}
             />
 
             {/* Chairman Control Bar (Board Meeting only) */}
@@ -417,9 +490,14 @@ export function ChatShell() {
                 isKeyboardOpen={isKeyboardOpen}
                 hasReplyTarget={Boolean(replyTarget)}
                 composerFocusTick={composerFocusTick}
+                externalJumpId={externalJumpId}
+                onExternalJumpHandled={() => setExternalJumpId(null)}
                 onLoadMore={handleLoadMore}
                 onReply={setReplyTarget}
-                onQuickPrompt={handleSend}
+                onToggleReaction={(messageId, emoji) =>
+                  void toggleReaction(activeRoom.roomId, messageId, emoji)
+                }
+                onQuickPrompt={(text) => handleSend(text)}
               />
 
               <ChatComposer
@@ -432,8 +510,14 @@ export function ChatShell() {
                 currentUserName={currentUserName}
                 locationEnabled={locationEnabled}
                 isSyncingLocation={isSyncingLocation}
+                isUploadingAttachment={Boolean(
+                  isUploadingAttachment[activeRoom.roomId],
+                )}
                 isKeyboardOpen={isKeyboardOpen}
                 onSend={handleSend}
+                onUploadAttachment={(file, previewDataUrl) =>
+                  uploadAttachment(activeRoom.roomId, file, previewDataUrl)
+                }
                 onStopBoard={() => void stopBoardRoom(activeRoom.roomId)}
                 onCancelReply={() => setReplyTarget(null)}
                 onToggleLocation={handleToggleLocation}
@@ -476,6 +560,14 @@ export function ChatShell() {
             canDelete={isBoardRoom && boardRoomCount > 1}
             isManagingRoom={isManagingRoom}
             onOpenMembers={handleOpenMembers}
+            onOpenMemory={
+              !isBoardRoom
+                ? () => {
+                    setActiveDrawer(null);
+                    setMemoryModalOpen(true);
+                  }
+                : undefined
+            }
             onRenameRoom={(name) => renameRoom(activeRoom.roomId, name)}
             onResetRoom={() => resetRoom(activeRoom.roomId)}
             onDeleteRoom={() => deleteRoom(activeRoom.roomId)}
@@ -488,6 +580,20 @@ export function ChatShell() {
             personas={activePersonas}
             typingSpeakers={activeTyping}
           />
+
+          {!isBoardRoom && (
+            <MemoryEditorModal
+              open={memoryModalOpen}
+              roomTitle={activeRoom.name}
+              memory={roomMemory[activeRoom.roomId] ?? null}
+              isLoading={Boolean(isLoadingMemory[activeRoom.roomId])}
+              isSaving={Boolean(isSavingMemory[activeRoom.roomId])}
+              onClose={() => setMemoryModalOpen(false)}
+              onLoad={handleLoadActiveMemory}
+              onSave={(payload) => updateRoomMemory(activeRoom.roomId, payload)}
+              onClear={() => clearRoomMemory(activeRoom.roomId)}
+            />
+          )}
 
           {isBoardRoom && (
             <BoardMinutesModal
@@ -517,6 +623,51 @@ export function ChatShell() {
           }
         }}
       />
+
+      {/* Preview modal for search results older than currently loaded chat history */}
+      {searchPreviewMsg && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Pratinjau Pesan Lama"
+          onClick={() => setSearchPreviewMsg(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-4 shadow-2xl dark:border-zinc-800 dark:bg-zinc-900"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                  {searchPreviewMsg.sender_type === "user"
+                    ? currentUserName
+                    : personaMap.get(searchPreviewMsg.sender_id)?.displayName ??
+                      searchPreviewMsg.sender_id.replace(/^ai_/, "")}
+                </p>
+                <p className="text-[11px] text-zinc-400">
+                  {new Date(searchPreviewMsg.created_at).toLocaleDateString(
+                    "id-ID",
+                    { day: "numeric", month: "long", year: "numeric" },
+                  )}{" "}
+                  · {formatClockTime(searchPreviewMsg.created_at)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSearchPreviewMsg(null)}
+                aria-label="Tutup pratinjau"
+                className="flex h-7 w-7 items-center justify-center rounded-full text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-zinc-800 dark:text-zinc-200">
+              {searchPreviewMsg.canonical_text}
+            </p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

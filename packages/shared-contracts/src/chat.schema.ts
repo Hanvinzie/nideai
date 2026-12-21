@@ -27,6 +27,43 @@ export type Reaction = z.infer<typeof ReactionSchema>;
 export const MessageSenderTypeSchema = z.enum(["user", "ai"]);
 export type MessageSenderType = z.infer<typeof MessageSenderTypeSchema>;
 
+export const MessageAttachmentKindSchema = z.enum(["image", "document"]);
+export type MessageAttachmentKind = z.infer<typeof MessageAttachmentKindSchema>;
+
+export const MessageAttachmentSchema = z.object({
+  id: z.string().min(1).max(128),
+  kind: MessageAttachmentKindSchema,
+  file_name: z.string().min(1).max(180),
+  mime_type: z.string().min(1).max(120),
+  size_bytes: z.number().int().nonnegative(),
+  preview_data_url: z.string().max(180_000).nullable().optional(),
+});
+export type MessageAttachment = z.infer<typeof MessageAttachmentSchema>;
+
+export const AttachmentUploadResponseSchema = z.object({
+  attachment_id: z.string().min(1).max(128),
+  attachment: MessageAttachmentSchema,
+});
+export type AttachmentUploadResponse = z.infer<
+  typeof AttachmentUploadResponseSchema
+>;
+
+export const ToggleReactionRequestSchema = z.object({
+  emoji: z.string().trim().min(1).max(8),
+});
+export type ToggleReactionRequest = z.infer<typeof ToggleReactionRequestSchema>;
+
+export const ToggleReactionResponseSchema = z.object({
+  room_id: z.string().uuid(),
+  message_id: z.string().uuid(),
+  emoji: z.string().min(1).max(8),
+  action: z.enum(["add", "remove"]),
+  reactions: z.array(ReactionSchema),
+});
+export type ToggleReactionResponse = z.infer<
+  typeof ToggleReactionResponseSchema
+>;
+
 export const MessageSchema = z.object({
   id: z.string().uuid(),
   room_id: z.string().uuid(),
@@ -37,10 +74,66 @@ export const MessageSchema = z.object({
   canonical_text: z.string().min(1),
   place_card: PlaceCardSchema.nullable(),
   vote_card: BoardVoteCardSchema.nullable().optional(),
+  attachment: MessageAttachmentSchema.nullable().optional(),
   reactions: z.array(ReactionSchema),
   created_at: z.string().datetime(),
 });
 export type Message = z.infer<typeof MessageSchema>;
+
+export const SearchMessagesQuerySchema = z.object({
+  q: z.string().trim().max(120).optional().default(""),
+  sender_id: z.string().trim().max(64).optional(),
+  limit: z.coerce.number().int().min(1).max(50).default(30),
+});
+export type SearchMessagesQuery = z.infer<typeof SearchMessagesQuerySchema>;
+
+export const SearchMessagesResponseSchema = z.object({
+  messages: z.array(MessageSchema),
+});
+export type SearchMessagesResponse = z.infer<
+  typeof SearchMessagesResponseSchema
+>;
+
+export const MemoryFactsSchema = z.object({
+  preferences: z.array(z.string().trim().min(1).max(200)).max(20).default([]),
+  recent_concerns: z
+    .array(z.string().trim().min(1).max(200))
+    .max(20)
+    .default([]),
+  personal_notes: z
+    .array(z.string().trim().min(1).max(200))
+    .max(20)
+    .default([]),
+  timeline_events: z
+    .array(z.string().trim().min(1).max(200))
+    .max(20)
+    .default([]),
+});
+export type MemoryFacts = z.infer<typeof MemoryFactsSchema>;
+
+export const RoomMemoryResponseSchema = z.object({
+  room_id: z.string().uuid(),
+  summary_text: z.string().max(4000),
+  user_facts: MemoryFactsSchema,
+  updated_at: z.string().datetime().nullable(),
+});
+export type RoomMemoryResponse = z.infer<typeof RoomMemoryResponseSchema>;
+
+export const UpdateRoomMemoryRequestSchema = z.object({
+  summary_text: z.string().trim().max(4000).default(""),
+  user_facts: MemoryFactsSchema,
+});
+export type UpdateRoomMemoryRequest = z.infer<
+  typeof UpdateRoomMemoryRequestSchema
+>;
+
+export const DeleteRoomMemoryResponseSchema = z.object({
+  cleared: z.literal(true),
+  room_id: z.string().uuid(),
+});
+export type DeleteRoomMemoryResponse = z.infer<
+  typeof DeleteRoomMemoryResponseSchema
+>;
 
 export const GetMessagesQuerySchema = z.object({
   cursor: z.string().uuid().optional(),

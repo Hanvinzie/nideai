@@ -12,6 +12,7 @@ import { env } from "../../config/env.js";
 import { getPersonaById } from "../../config/personas.js";
 import { prisma } from "../../lib/prisma.js";
 import { redis } from "../../lib/redis.js";
+import type { MultimodalPartInput } from "../attachments/attachment.service.js";
 import {
   buildMapsSearchCard,
   detectLocalIntent,
@@ -340,6 +341,7 @@ export async function executeTurnWave(
           target_message_id: targetMessageId,
           speaker_id: turn.speaker_id,
           emoji,
+          action: "add",
         },
       });
       continue;
@@ -511,6 +513,7 @@ export type ProcessUserTurnInput = {
   userMessageId: string;
   userText: string;
   replyToMessageId: string | null;
+  attachment?: MultimodalPartInput | null;
   timezone?: string;
   emit: (event: WsServerEvent) => void;
 };
@@ -542,6 +545,7 @@ export async function processUserChatTurn(
             senderId: true,
             canonicalText: true,
             replyToMessageId: true,
+            reactions: true,
             metadata: true,
             createdAt: true,
           },
@@ -574,6 +578,23 @@ export async function processUserChatTurn(
           !Array.isArray(meta.place_card)
             ? (meta.place_card as Record<string, unknown>)
             : null;
+        const attachmentObj =
+          meta?.attachment &&
+          typeof meta.attachment === "object" &&
+          !Array.isArray(meta.attachment)
+            ? (meta.attachment as Record<string, unknown>)
+            : null;
+        const userReactions = Array.isArray(msg.reactions)
+          ? (msg.reactions as Array<Record<string, unknown>>)
+              .filter(
+                (r) =>
+                  r &&
+                  r.speaker_id === "user" &&
+                  typeof r.emoji === "string" &&
+                  r.emoji.trim().length > 0,
+              )
+              .map((r) => String(r.emoji))
+          : [];
 
         return {
           id: msg.id,
@@ -583,6 +604,11 @@ export async function processUserChatTurn(
           reply_to_message_id: msg.replyToMessageId,
           place_name:
             typeof placeCardObj?.name === "string" ? placeCardObj.name : null,
+          attachment_name:
+            typeof attachmentObj?.file_name === "string"
+              ? attachmentObj.file_name
+              : null,
+          user_reactions: userReactions,
           created_at: msg.createdAt,
         };
       });
@@ -675,10 +701,14 @@ export async function processUserChatTurn(
       timezone: resolvedTimezone,
     });
 
-    const scene = await sceneGenerator.generateScene(prompt, {
-      maxSpeakTurns: waveDynamics.targetSpeakCount,
-      maxReactTurns: waveDynamics.maxReactCount,
-    });
+    const scene = await sceneGenerator.generateScene(
+      prompt,
+      {
+        maxSpeakTurns: waveDynamics.targetSpeakCount,
+        maxReactTurns: waveDynamics.maxReactCount,
+      },
+      input.attachment,
+    );
 
     if (!(await isWaveActive(input.roomId, input.waveId))) {
       return;
