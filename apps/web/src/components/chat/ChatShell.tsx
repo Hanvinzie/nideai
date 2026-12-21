@@ -30,6 +30,7 @@ export function ChatShell() {
     error: authError,
     claimGuest,
     logout,
+    bootstrap,
     clearError: clearAuthError,
   } = useAuthStore();
 
@@ -75,7 +76,24 @@ export function ChatShell() {
     [rawPersonas],
   );
 
-  // Initialize parallel rooms from bootstrap (fallback to single defaultRoomId if rooms array absent)
+  const [hasRequestedRoomsSync, setHasRequestedRoomsSync] = useState(false);
+
+  // Reset safety-sync flag when user changes (e.g., logout -> login)
+  useEffect(() => {
+    if (!user) {
+      setHasRequestedRoomsSync(false);
+    }
+  }, [user]);
+
+  // Safety sync: if authenticated (e.g. mobile login/OAuth/guest) and rooms list is missing Board Meeting, re-fetch bootstrap once.
+  useEffect(() => {
+    if (user && roomSummaries.length < 2 && !hasRequestedRoomsSync) {
+      setHasRequestedRoomsSync(true);
+      void bootstrap();
+    }
+  }, [user, roomSummaries.length, hasRequestedRoomsSync, bootstrap]);
+
+  // Initialize parallel rooms from bootstrap (fallback keeps room list intact even if empty)
   const effectiveRoomSummaries = useMemo(() => {
     if (roomSummaries.length > 0) {
       return roomSummaries;
@@ -107,11 +125,14 @@ export function ChatShell() {
       typeof window !== "undefined" &&
       window.matchMedia("(min-width: 768px)").matches;
     void initRooms(effectiveRoomSummaries, isDesktop);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roomsInitKey]);
+
+  useEffect(() => {
     return () => {
       disconnectAllRooms();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [roomsInitKey]);
+  }, [disconnectAllRooms]);
 
   const activeRoom = activeRoomId ? rooms[activeRoomId] ?? null : null;
   const activeMessages = activeRoomId ? roomMessages[activeRoomId] ?? [] : [];

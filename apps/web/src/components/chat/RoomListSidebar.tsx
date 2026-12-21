@@ -92,12 +92,39 @@ export function RoomListSidebar({
         </button>
       </div>
 
-      {/* Room items */}
+      {/* Room items — always show both groups even when conversations are empty */}
       <nav className="chat-scroll min-h-0 flex-1 overflow-y-auto">
         {roomOrder.length === 0 ? (
-          <div className="px-4 py-8 text-center text-xs text-zinc-500 dark:text-zinc-400">
-            Memuat...
-          </div>
+          <ul className="divide-y divide-zinc-100 dark:divide-zinc-900">
+            {[
+              { name: "Board Meeting", isBoard: true, preview: "Mulai diskusi" },
+              { name: "Grup Tongkrongan", isBoard: false, preview: "Mulai obrolan" },
+            ].map((item) => (
+              <li key={item.name} className="flex items-center gap-3 px-4 py-3.5 opacity-60">
+                <div
+                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white ${
+                    item.isBoard
+                      ? "bg-indigo-600 dark:bg-indigo-500"
+                      : "bg-emerald-600 dark:bg-emerald-500"
+                  }`}
+                >
+                  {item.isBoard ? (
+                    <Briefcase className="h-5 w-5" aria-hidden="true" />
+                  ) : (
+                    <MessageCircle className="h-5 w-5" aria-hidden="true" />
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[14px] font-semibold text-zinc-900 dark:text-zinc-100">
+                    {item.name}
+                  </p>
+                  <p className="mt-0.5 truncate text-[12.5px] text-zinc-500 dark:text-zinc-400">
+                    {item.preview}
+                  </p>
+                </div>
+              </li>
+            ))}
+          </ul>
         ) : (
           <ul className="divide-y divide-zinc-100 dark:divide-zinc-900">
             {roomOrder.map((roomId) => {

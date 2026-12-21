@@ -218,8 +218,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
       const nextCursors = { ...state.roomCursors };
       const nextTyping = { ...state.roomTyping };
       const nextOrder: string[] = [];
+      const sortedSummaries = [...summaries].sort((a, b) => {
+        if (a.type === b.type) return 0;
+        return a.type === "board_meeting" ? -1 : 1;
+      });
 
-      for (const summary of summaries) {
+      for (const summary of sortedSummaries) {
         nextOrder.push(summary.id);
         const existing = nextRooms[summary.id];
         if (!existing) {

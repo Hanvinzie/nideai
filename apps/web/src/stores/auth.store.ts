@@ -133,7 +133,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
           { skipAuthRefresh: true },
         );
         applyAuthTokens(tokens);
-        if (!tokens.default_room_id) {
+        if (get().rooms.length < 2) {
           await get().bootstrap();
         }
       } catch (error) {
@@ -154,7 +154,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
           { skipAuthRefresh: true },
         );
         applyAuthTokens(tokens);
-        if (!tokens.default_room_id) {
+        if (get().rooms.length < 2) {
           await get().bootstrap();
         }
       } catch (error) {
@@ -175,7 +175,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
           { skipAuthRefresh: true },
         );
         applyAuthTokens(tokens);
-        if (!tokens.default_room_id) {
+        if (get().rooms.length < 2) {
           await get().bootstrap();
         }
       } catch (error) {
@@ -196,6 +196,9 @@ export const useAuthStore = create<AuthState>((set, get) => {
           { skipAuthRefresh: true },
         );
         applyAuthTokens(tokens);
+        if (get().rooms.length < 2) {
+          await get().bootstrap();
+        }
       } catch (error) {
         const message = getErrorMessage(error, "Gagal memverifikasi login Google.");
         set({ error: message });
